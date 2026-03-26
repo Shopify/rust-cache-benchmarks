@@ -1,0 +1,10 @@
+/Users/samobeid/src/github.com/Shopify/cache-bench/target/debug/deps/mixtrics-3fc2dae1fdd71954.d: /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/lib.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/utils.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/metrics.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/registry/mod.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/registry/noop.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/../README.md
+
+/Users/samobeid/src/github.com/Shopify/cache-bench/target/debug/deps/libmixtrics-3fc2dae1fdd71954.rmeta: /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/lib.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/utils.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/metrics.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/registry/mod.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/registry/noop.rs /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/../README.md
+
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/lib.rs:
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/utils.rs:
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/metrics.rs:
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/registry/mod.rs:
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/registry/noop.rs:
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mixtrics-0.2.3/src/../README.md:

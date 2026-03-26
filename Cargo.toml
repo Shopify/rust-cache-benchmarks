@@ -1,0 +1,26 @@
+[package]
+name = "cache-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+schnellru = "0.2.3"
+tokio = { version = "1", features = ["full"] }
+moka = { version = "0.12.10", features = ["future"] }
+futures-util = "0.3"
+rand = "0.8.5"
+dashmap = "6.1.0"
+quick_cache = "0.6.18"
+fxhash = "0.2.1"
+stretto = { version = "0.8.4", features = ["full"] }
+lru = "0.16.0"
+evmap = "11.0.0"
+bytes = "1.7.0"
+TinyUFO = "0.6.0"
+mini-moka = "0.10.3"
+foyer = "0.20.0"
+cached = { version = "0.56.0", features = ["async"] }
+clru = "0.6.2"
+lru-mem = "0.3.0"
+rand_distr = "0.4"
+parking_lot = "0.12"

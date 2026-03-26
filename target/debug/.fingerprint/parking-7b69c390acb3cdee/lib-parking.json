@@ -1,0 +1,1 @@
+{"rustc":10820361931904586630,"features":"[]","declared_features":"[\"loom\"]","target":17109334995229943961,"profile":8276155916380437441,"path":5830543690864583242,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"debug/.fingerprint/parking-7b69c390acb3cdee/dep-lib-parking","checksum":false}}],"rustflags":[],"config":2069994364910194474,"compile_kind":0}

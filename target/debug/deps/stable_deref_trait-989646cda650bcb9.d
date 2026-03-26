@@ -1,0 +1,5 @@
+/Users/samobeid/src/github.com/Shopify/cache-bench/target/debug/deps/stable_deref_trait-989646cda650bcb9.d: /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/stable_deref_trait-1.2.0/src/lib.rs
+
+/Users/samobeid/src/github.com/Shopify/cache-bench/target/debug/deps/libstable_deref_trait-989646cda650bcb9.rmeta: /Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/stable_deref_trait-1.2.0/src/lib.rs
+
+/Users/samobeid/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/stable_deref_trait-1.2.0/src/lib.rs:
