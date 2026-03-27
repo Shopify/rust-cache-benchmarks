@@ -19,7 +19,7 @@ Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, a
 | [lru-mem](https://crates.io/crates/lru-mem) | Memory-bounded LRU |
 | [sieve-cache](https://crates.io/crates/sieve-cache) | SIEVE |
 | [caches](https://crates.io/crates/caches) | Two-Queue |
-| s3dashmap | S3-FIFO + DashMap (local) |
+| [s3dashmap](https://github.com/shopify-playground/s3dashmap) | S3-FIFO + DashMap |
 
 ## Requirements
 
