@@ -443,6 +443,7 @@ async fn main() {
              top_20_pct, key_coverage,
              if zipf_ok { "OK" } else { "WARN: unexpected distribution" });
 
+    let bench_start = std::time::Instant::now();
     let all_results = run_benchmark_suite(cfg.clone(), &filter).await;
 
     // Calculate aggregated statistics for each cache
@@ -490,4 +491,7 @@ async fn main() {
              best_throughput,
              best_latency.0,
              best_consistency.0);
+
+    let elapsed = bench_start.elapsed();
+    println!("total time: {:.1}s", elapsed.as_secs_f64());
 }
