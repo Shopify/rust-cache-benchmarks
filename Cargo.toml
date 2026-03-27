@@ -25,7 +25,7 @@ clru = "0.6.3"
 lru-mem = "0.3.0"
 sieve-cache = "1.1.6"
 caches = "0.3.0"
-s3dashmap = { path = "../s3dashmap" }
+s3dashmap = { git = "https://github.com/shopify-playground/s3dashmap" }
 rand_distr = "0.6"
 parking_lot = "0.12"
 
