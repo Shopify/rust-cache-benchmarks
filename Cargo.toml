@@ -2,12 +2,15 @@
 name = "cache-bench"
 version = "0.1.0"
 edition = "2021"
+description = "Concurrent in-memory cache benchmarks for Rust"
+license = "MIT"
+repository = "https://github.com/shopify-playground/rust-cache-benchmarks"
+authors = ["sam-obeid <sam.obeid@shopify.com>"]
 
 [dependencies]
 schnellru = "0.2.4"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 moka = { version = "0.12.15", features = ["sync"] }
-futures-util = "0.3"
 rand = "0.10.0"
 quick_cache = "0.6.21"
 fxhash = "0.2.1"
@@ -22,11 +25,16 @@ clru = "0.6.3"
 lru-mem = "0.3.0"
 sieve-cache = "1.1.6"
 caches = "0.3.0"
-s3dashmap = { path = "/Users/samobeid/src/github.com/shopify-playground/s3dashmap" }
+s3dashmap = { git = "https://github.com/shopify-playground/s3dashmap" }
 rand_distr = "0.6"
 parking_lot = "0.12"
 
 [profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.bench]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
