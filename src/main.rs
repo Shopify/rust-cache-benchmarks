@@ -301,6 +301,50 @@ fn print_info() {
     println!("    preventing a cache from winning purely on raw throughput while silently");
     println!("    missing most of its cache requests.\n");
 
+    println!("━━━  OUTPUT COLUMN REFERENCE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+
+    println!("  ops/sec");
+    println!("    Median throughput across all measurement iterations. Reported as total");
+    println!("    operations (reads + writes) completed per wall-clock second. The median");
+    println!("    is used instead of the mean to suppress single-iteration outliers caused");
+    println!("    by thermal throttling or OS scheduling.\n");
+
+    println!("  cv%");
+    println!("    Coefficient of variation: stddev / mean × 100, computed over the per-");
+    println!("    iteration throughput samples. Measures result stability, not speed.");
+    println!("    cv% < 3%  — stable, trustworthy measurement.");
+    println!("    cv% 3–10% — mild noise; interpret with care.");
+    println!("    cv% > 10% — noisy run; hardware or OS interference is significant.\n");
+
+    println!("  p50µs");
+    println!("    Median per-operation latency in microseconds (50th percentile). Reflects");
+    println!("    typical latency under the steady-state workload. Sampled every");
+    println!("    latency_sample_every-th operation to avoid Instant::now() overhead in");
+    println!("    the hot path.\n");
+
+    println!("  p99µs");
+    println!("    99th-percentile per-operation latency in microseconds. The worst latency");
+    println!("    seen by roughly 1 in 100 operations. High p99 often signals lock contention");
+    println!("    on a hot shard or an expensive background eviction pass.\n");
+
+    println!("  tail");
+    println!("    Tail latency amplification: p99µs − p50µs. Measures how much worse the");
+    println!("    slowest operations are compared to the median. A small tail (< 1 µs)");
+    println!("    indicates consistent per-operation cost; a large tail signals occasional");
+    println!("    stalls from lock contention, background eviction, or OS scheduling.\n");
+
+    println!("  hit%");
+    println!("    Cache hit rate — the fraction of read operations that found the requested");
+    println!("    key in cache. Purely a function of the eviction policy and the workload's");
+    println!("    access pattern; unaffected by concurrency or value size. Higher is better.\n");
+
+    println!("  eff.ops/s");
+    println!("    Effective ops/sec = ops/sec × hit_rate. Combines throughput and hit rate");
+    println!("    into a single figure of merit. A cache that is fast but evicts aggressively");
+    println!("    (low hit%) will score lower than a slightly slower cache with a better");
+    println!("    eviction policy. Use this column for an apples-to-apples comparison when");
+    println!("    caches differ on both axes.\n");
+
     println!("  Available caches:");
     println!("    moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
     println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");

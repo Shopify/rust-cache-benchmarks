@@ -58,6 +58,18 @@ moka         8,234,502  1.8%     0.53     3.01     2.48    83.1%   6,842,871
 throughput: quick_cache  p99-latency: schnellru  consistency: lru
 ```
 
+### Output column definitions
+
+| Column | Meaning |
+|---|---|
+| `ops/sec` | Median throughput across iterations — total operations completed per wall-clock second |
+| `cv%` | Coefficient of variation (`stddev / mean × 100`). < 3% = stable result; > 10% = noisy, treat with caution |
+| `p50µs` | Median per-operation latency in microseconds (50th percentile) |
+| `p99µs` | 99th-percentile latency in microseconds — the worst latency seen by 1 in 100 operations |
+| `tail` | Tail amplification = `p99µs − p50µs`. How much worse the slowest requests are vs. the median; lower is better |
+| `hit%` | Cache hit rate — fraction of read operations that found the key in cache |
+| `eff.ops/s` | Effective ops/sec = `ops/sec × hit%`. Combines throughput and hit rate into one figure; penalises caches that are fast but evict aggressively |
+
 ## Configuration
 
 All parameters are hardcoded in `main.rs` and documented via `--info`. Key defaults:
