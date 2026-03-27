@@ -46,16 +46,30 @@ cargo run --release -- --info
 ## Output
 
 ```
-cache_size=30000 keys=16x ops=28M/run value=5KB r/w=80/20 n=7 warmup=1 ...
-zipf: top-20% got 81.3% of ops, 63.2% keys hit  OK
-
-cache        ops/sec    cv%    p50µs    p99µs     tail      hit%   eff.ops/s
+❯ cargo run --release
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running `target/release/cache-bench`
+cache_size=30000 keys=16x ops=6M/run value=5KB r/w=80/20 n=7 warmup=1 pattern=Zipfian zipf=1.07 key_size=0 cold=false
+zipf: top-20% got 84.9% of ops, 17.5% keys hit  OK
+  run 7/7 cached_lru.......
+cache            ops/sec    cv%    p50µs    p99µs     tail      hit%   eff.ops/s
 ------------------------------------------------------------------------------
-quick_cache  9,842,011  1.2%     0.41     2.13     1.72    82.4%   8,109,417
-moka         8,234,502  1.8%     0.53     3.01     2.48    83.1%   6,842,871
-...
+s3dashmap       28255455   4.4%     0.12     1.67     1.54     84.9%    23981291
+tinyufo         21022997   4.3%     0.17     2.42     2.25     84.5%    17763999
+quick_cache     19679070   5.9%     0.25     2.79     2.54     84.9%    16713550
+sieve            6159274   3.5%     0.25    28.79    28.54     83.7%     5156083
+moka             5982190   3.6%     0.71    14.83    14.12     84.7%     5067791
+minimoka         4827739   4.7%     0.88    22.62    21.75     84.4%     4076478
+stretto          4284045   2.1%     0.33    52.17    51.83     44.2%     1893712
+foyer_cache      3935658   2.5%     0.83    25.88    25.04     83.1%     3269590
+schnellru        2952660   0.9%     0.29    68.46    68.17     83.3%     2458777
+lrucache         2733857   2.7%     0.25    72.75    72.50     83.3%     2276599
+lrumem           2491280   2.2%     0.29    77.12    76.83     83.2%     2072692
+clru_cache       2473213   1.8%     0.29    78.88    78.58     83.3%     2059519
+cached_lru       2448871   1.1%     0.29    79.12    78.83     82.9%     2030738
+two_queue        2324779   2.7%     0.29    81.29    81.00     84.3%     1960050
 
-throughput: quick_cache  p99-latency: schnellru  consistency: lru
+throughput: s3dashmap  p99-latency: s3dashmap  consistency: s3dashmap
 ```
 
 ### Output column definitions
