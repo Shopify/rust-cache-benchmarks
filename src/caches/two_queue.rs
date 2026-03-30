@@ -41,10 +41,10 @@ pub async fn run_bench(
             let barrier = barrier.clone();
 
             tokio::task::spawn_blocking(move || {
-                let mut local_latencies = Vec::new();
+                let mut local_latencies = Vec::with_capacity(cfg.num_keys_per_task / cfg.latency_sample_every + 64);
+                let mut local_write_latencies = Vec::with_capacity(cfg.num_keys_per_task / cfg.latency_sample_every / 5 + 64);
                 let mut local_reads = 0usize;
                 let mut local_hits = 0usize;
-                let mut op_count = 0usize;
                 let mut fresh_write_count = 0usize;
                 let mut rng = rand::rngs::StdRng::seed_from_u64(cfg.rng_seed + i as u64 + 1);
 
@@ -52,12 +52,11 @@ pub async fn run_bench(
                 let task_start = Instant::now();
 
                 for seq_key in seq_start..seq_end {
-                    op_count += 1;
                     let key_idx = key_gen.next_key(seq_key, &mut rng);
                     let k = &key_pool[key_idx];
 
                     let is_read = rng.random_bool(cfg.read_write_ratio);
-                    let should_measure = op_count % cfg.latency_sample_every == 0;
+                    let should_measure = rng.random_bool(1.0 / cfg.latency_sample_every as f64);
 
                     if is_read {
                         local_reads += 1;
@@ -87,23 +86,27 @@ pub async fn run_bench(
                         let op_start = if should_measure { Some(Instant::now()) } else { None };
                         my_cache.lock().put(k_write.clone(), value);
                         if let Some(t) = op_start {
-                            local_latencies.push(t.elapsed().as_nanos() as u64);
+                            let ns = t.elapsed().as_nanos() as u64;
+                            local_latencies.push(ns);
+                            local_write_latencies.push(ns);
                         }
                     }
                 }
 
-                (local_latencies, local_reads, local_hits, task_start.elapsed())
+                (local_latencies, local_write_latencies, local_reads, local_hits, task_start.elapsed())
             })
         })
         .collect();
 
     let mut all_latencies = Vec::new();
+    let mut all_write_latencies = Vec::new();
     let mut total_reads = 0usize;
     let mut total_hits = 0usize;
     let mut max_duration = std::time::Duration::ZERO;
     for handle in tasks {
-        let (lat, reads, hits, duration) = handle.await.unwrap();
+        let (lat, wlat, reads, hits, duration) = handle.await.unwrap();
         all_latencies.extend(lat);
+        all_write_latencies.extend(wlat);
         total_reads += reads;
         total_hits += hits;
         max_duration = max_duration.max(duration);
@@ -116,5 +119,6 @@ pub async fn run_bench(
     BenchResults {
         throughput, hit_rate, total_ops, total_reads, total_hits,
         latencies_ns: all_latencies,
+        write_latencies_ns: all_write_latencies,
     }
 }

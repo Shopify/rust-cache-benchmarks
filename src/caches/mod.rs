@@ -51,7 +51,7 @@ pub struct BenchConfig {
     /// Minimum key string length (zero-padded); 0 = natural numeric length
     pub key_size: usize,
     pub value_pool_size: usize,
-    /// Sample latency every Nth op (deterministic); 10 = ~10% sample rate, no RNG cost
+    /// Sample latency with probability 1/N per op (Bernoulli draw from task RNG); 10 = ~10% rate
     pub latency_sample_every: usize,
     /// Base RNG seed for fully reproducible runs across invocations
     pub rng_seed: u64,
@@ -64,10 +64,11 @@ pub struct BenchResults {
     #[allow(dead_code)]
     pub total_ops: usize,
     #[allow(dead_code)]
-    pub total_reads: usize,   // Actual read operations performed
+    pub total_reads: usize,       // Actual read operations performed
     #[allow(dead_code)]
     pub total_hits: usize,
-    pub latencies_ns: Vec<u64>,  // Sampled latencies in nanoseconds
+    pub latencies_ns: Vec<u64>,         // Sampled latencies (reads + writes) in nanoseconds
+    pub write_latencies_ns: Vec<u64>,   // Sampled write-only latencies in nanoseconds
 }
 
 pub fn generate_fixed_value(size: usize) -> String {
@@ -155,6 +156,26 @@ impl KeyGenerator {
     }
 }
 
+/// Two-tailed 95% CI critical value t_{0.975, df}.
+/// Returns 1.960 (large-sample limit) for df not in the table.
+/// Table covers df=1–30 completely (all values in the adaptive-stopping range
+/// N_MIN=15..num_iterations=30) plus common larger values.
+pub fn t_critical_95(df: usize) -> f64 {
+    match df {
+        1  => 12.706, 2  => 4.303, 3  => 3.182, 4  => 2.776,
+        5  => 2.571,  6  => 2.447, 7  => 2.365, 8  => 2.306,
+        9  => 2.262,  10 => 2.228, 11 => 2.201, 12 => 2.179,
+        13 => 2.160,  14 => 2.145, 15 => 2.131,
+        16 => 2.120,  17 => 2.110, 18 => 2.101, 19 => 2.093,
+        20 => 2.086,
+        21 => 2.080,  22 => 2.074, 23 => 2.069, 24 => 2.064,
+        25 => 2.060,
+        26 => 2.056,  27 => 2.052, 28 => 2.048,
+        29 => 2.045,  30 => 2.042, 40 => 2.021,
+        60 => 2.000,  120 => 1.980, _ => 1.960,
+    }
+}
+
 pub fn calculate_statistics(values: &[f64]) -> (f64, f64, f64, f64) {
     if values.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
@@ -164,7 +185,12 @@ pub fn calculate_statistics(values: &[f64]) -> (f64, f64, f64, f64) {
 
     let mut sorted = values.to_vec();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let median = sorted[sorted.len() / 2];
+    let n = sorted.len();
+    let median = if n % 2 == 0 {
+        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    } else {
+        sorted[n / 2]
+    };
 
     // Bessel's correction: divide by N-1 (sample variance, not population variance).
     // With as few as 5 iterations, using N understates stddev by ~sqrt(5/4) ≈ 12%.
@@ -203,9 +229,30 @@ pub fn calculate_latency_percentiles(latencies: &mut [u64]) -> (f64, f64, f64) {
 pub struct AggregatedStats {
     pub throughput_median: f64,
     pub throughput_cv: f64,
+    /// Half-width of the 95% confidence interval as a percentage of the mean.
+    /// CI = mean ± (t_{0.975,n-1} × stddev / √n); this field = CI_half / mean × 100.
+    pub throughput_ci95_pct: f64,
     pub hit_rate_mean: f64,
-    pub latency_p50: f64,  // nanoseconds
-    pub latency_p99: f64,  // nanoseconds
+    /// CI half-width of hit rate in absolute percentage points (not relative to mean).
+    /// E.g. 0.8 means hit rate is within ±0.8 pp at 95% confidence.
+    pub hit_rate_ci95_pp: f64,
+    /// Median of per-iteration p50 latencies (ns).
+    /// Computed by taking p50 of each iteration's samples separately, then taking
+    /// the median across iterations — avoids pooling bias from noisy iterations.
+    pub latency_p50_median: f64,
+    /// Median of per-iteration p99 latencies (ns).
+    pub latency_p99_median: f64,
+    /// CV% of per-iteration p99 latencies. Measures tail latency stability:
+    /// low CV = consistent tail; high CV = occasional latency spikes.
+    pub latency_p99_cv: f64,
+    /// Median of per-iteration write-only p99 latencies (ns).
+    /// Computed using the same per-iteration approach as latency_p99_median.
+    /// Isolates write cost from reads — useful for mutex-backed caches where
+    /// writes hold an exclusive lock and have materially different latency.
+    pub write_p99_median: f64,
+    /// Number of measurement iterations actually run (may be < num_iterations
+    /// when adaptive early stopping converged before the maximum was reached).
+    pub iterations: usize,
 }
 
 impl AggregatedStats {
@@ -214,33 +261,72 @@ impl AggregatedStats {
             return AggregatedStats {
                 throughput_median: 0.0,
                 throughput_cv: 0.0,
+                throughput_ci95_pct: 0.0,
                 hit_rate_mean: 0.0,
-                latency_p50: 0.0,
-                latency_p99: 0.0,
+                hit_rate_ci95_pp: 0.0,
+                latency_p50_median: 0.0,
+                latency_p99_median: 0.0,
+                latency_p99_cv: 0.0,
+                write_p99_median: 0.0,
+                iterations: 0,
             };
         }
 
         // Throughput statistics
         let throughputs: Vec<f64> = results.iter().map(|r| r.throughput).collect();
-        let (_tp_mean, tp_median, _tp_stddev, tp_cv) = calculate_statistics(&throughputs);
+        let (tp_mean, tp_median, tp_stddev, tp_cv) = calculate_statistics(&throughputs);
+        let n = throughputs.len();
+        let t = t_critical_95(n.saturating_sub(1));
+        let ci_half = t * tp_stddev / (n as f64).sqrt();
+        let tp_ci95_pct = if tp_mean > 0.0 { ci_half / tp_mean * 100.0 } else { 0.0 };
 
-        // Hit rate average
-        let hit_rate_mean = results.iter().map(|r| r.hit_rate).sum::<f64>() / results.len() as f64;
+        // Hit rate with 95% CI in percentage points.
+        // CI is on the raw fraction [0,1]; multiply by 100 to convert to pp.
+        let hit_rates: Vec<f64> = results.iter().map(|r| r.hit_rate).collect();
+        let (hr_mean, _, hr_stddev, _) = calculate_statistics(&hit_rates);
+        let n_hr = hit_rates.len();
+        let t_hr = t_critical_95(n_hr.saturating_sub(1));
+        let hr_ci95_pp = t_hr * hr_stddev / (n_hr as f64).sqrt() * 100.0;
 
-        // Aggregate all latencies and calculate percentiles
-        let mut all_latencies: Vec<u64> = results
-            .iter()
-            .flat_map(|r| r.latencies_ns.iter().copied())
-            .collect();
+        // Per-iteration percentiles: compute p50/p99 for each iteration independently,
+        // then summarise with median and CV across iterations.
+        //
+        // Pooling all samples across iterations before computing percentiles is incorrect:
+        // a single noisy iteration can inflate the aggregate tail, and the result is not
+        // representative of any actual run. Computing per-iteration then taking the
+        // median gives the typical latency of a single representative run.
+        let mut per_iter_p50s: Vec<f64> = Vec::with_capacity(results.len());
+        let mut per_iter_p99s: Vec<f64> = Vec::with_capacity(results.len());
+        let mut per_iter_write_p99s: Vec<f64> = Vec::with_capacity(results.len());
+        for r in results {
+            let mut lats = r.latencies_ns.clone();
+            if !lats.is_empty() {
+                let (p50, _, p99) = calculate_latency_percentiles(&mut lats);
+                per_iter_p50s.push(p50);
+                per_iter_p99s.push(p99);
+            }
+            let mut wlats = r.write_latencies_ns.clone();
+            if !wlats.is_empty() {
+                let (_, _, wp99) = calculate_latency_percentiles(&mut wlats);
+                per_iter_write_p99s.push(wp99);
+            }
+        }
 
-        let (p50, _p95, p99) = calculate_latency_percentiles(&mut all_latencies);
+        let (_, p50_median, _, _) = calculate_statistics(&per_iter_p50s);
+        let (_, p99_median, _, p99_cv) = calculate_statistics(&per_iter_p99s);
+        let (_, write_p99_median, _, _) = calculate_statistics(&per_iter_write_p99s);
 
         AggregatedStats {
             throughput_median: tp_median,
             throughput_cv: tp_cv,
-            hit_rate_mean,
-            latency_p50: p50,
-            latency_p99: p99,
+            throughput_ci95_pct: tp_ci95_pct,
+            hit_rate_mean: hr_mean,
+            hit_rate_ci95_pp: hr_ci95_pp,
+            latency_p50_median: p50_median,
+            latency_p99_median: p99_median,
+            latency_p99_cv: p99_cv,
+            write_p99_median,
+            iterations: results.len(),
         }
     }
 }
