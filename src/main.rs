@@ -1,8 +1,16 @@
 use std::sync::Arc;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use rand::{SeedableRng, seq::SliceRandom};
 
 use crate::caches::*;
+
+// Raw ANSI sequences — no crate dependency.
+const DIM:    &str = "\x1b[2m";
+const RESET:  &str = "\x1b[0m";
+const BOLD:   &str = "\x1b[1m";
+const GREEN:  &str = "\x1b[32m";
+const YELLOW: &str = "\x1b[33m";
+const CYAN:   &str = "\x1b[36m";
 
 mod caches;
 
@@ -32,8 +40,12 @@ async fn dispatch(
     }
 }
 
-async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &HashSet<String>) -> HashMap<&'static str, Vec<BenchResults>> {
+async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::HashSet<String>) -> HashMap<&'static str, Vec<BenchResults>> {
     let total_keys = total_benchmark_keys(&cfg);
+
+    // Spinner for progress indicators — cycles through braille dots on each update.
+    let spinners = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
+    let mut spin_idx: usize = 0;
 
     // Pre-allocate value pool once for all benchmarks
     let value_pool = generate_value_pool(cfg.value_pool_size, cfg.value_size);
@@ -55,28 +67,72 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &HashSet<String>) ->
         all_results.insert(name, Vec::new());
     }
 
-    // Warmup: run each active cache warmup_iterations times in fixed order to fill
-    // caches and stabilise branch predictors before measurement begins.
+    // Calibration: run each cache for CAL_OPS/task, measure throughput, then set
+    // num_keys_per_task = clamp(TARGET_SECS × throughput / num_tasks, MIN, MAX).
+    // Prevents slow global-mutex caches from dominating total runtime — a cache
+    // 10× slower than the fastest would otherwise spend 10× longer per iteration.
+    const CAL_OPS: usize = 200_000;
+    const TARGET_SECS: f64 = 3.0;
+    const MIN_OPS: usize = 500_000;
+    const MAX_OPS: usize = 2_000_000;
+
+    let cal_cfg = Arc::new(BenchConfig { num_keys_per_task: CAL_OPS, ..(*cfg).clone() });
+    let mut per_cache_cfg: HashMap<&'static str, Arc<BenchConfig>> = HashMap::new();
+
+    let total_active = active.len();
+    for (cal_idx, &name) in active.iter().enumerate() {
+        let sp = spinners[spin_idx % 10]; spin_idx += 1;
+        print!("{:<65}\r", format!("  {} {DIM}calibrating{RESET} [{}/{}] {}...", sp, cal_idx + 1, total_active, name));
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let result = dispatch(name, cal_cfg.clone(), value_pool.clone(), key_pool.clone()).await;
+        let target_ops = ((TARGET_SECS * result.throughput / cfg.num_tasks as f64) as usize)
+            .clamp(MIN_OPS, MAX_OPS);
+        per_cache_cfg.insert(name, Arc::new(BenchConfig { num_keys_per_task: target_ops, ..(*cfg).clone() }));
+    }
+    print!("{:<50}\r", "");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
+    // Warmup: use per-cache calibrated configs so each warmup pass is ≈ TARGET_SECS.
     for &name in &active {
+        let cache_cfg = per_cache_cfg[name].clone();
         for i in 0..cfg.warmup_iterations {
-            print!("  warmup {}/{} {}...\r", i + 1, cfg.warmup_iterations, name);
+            let sp = spinners[spin_idx % 10]; spin_idx += 1;
+            print!("{:<65}\r", format!("  {} {YELLOW}warmup{RESET} {}/{} {}...", sp, i + 1, cfg.warmup_iterations, name));
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            dispatch(name, cfg.clone(), value_pool.clone(), key_pool.clone()).await;
+            dispatch(name, cache_cfg.clone(), value_pool.clone(), key_pool.clone()).await;
         }
     }
 
-    // Measurement: each iteration shuffles cache order to eliminate position bias
-    // (thermal state, scheduler, memory pressure at start vs end of a run).
+    // Allow CPU frequency to stabilize after warmup before measurement begins.
+    // Turbo Boost transients can take 100-500ms to settle to a stable P-state.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    // Adaptive measurement: after each full pass, remove any cache whose 95% CI
+    // has dropped below CI_STOP_PCT (provided it has at least N_MIN samples).
+    // Remaining caches are re-shuffled each iteration to eliminate position bias.
+    const N_MIN: usize = 15;
+    const CI_STOP_PCT: f64 = 0.75;
+
+    let mut remaining: Vec<&'static str> = active.clone();
     let mut rng = rand::rngs::StdRng::seed_from_u64(cfg.rng_seed);
-    for i in 0..cfg.num_iterations {
-        let mut order = active.clone();
-        order.shuffle(&mut rng);
-        for &name in &order {
-            print!("  run {}/{} {}...\r", i + 1, cfg.num_iterations, name);
+
+    for _ in 0..cfg.num_iterations {
+        if remaining.is_empty() { break; }
+        remaining.shuffle(&mut rng);
+        for &name in &remaining {
+            let n = all_results[name].len() + 1;
+            let sp = spinners[spin_idx % 10]; spin_idx += 1;
+            print!("{:<65}\r", format!("  {} {CYAN}{BOLD}run{RESET} {} {}...", sp, n, name));
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            let result = dispatch(name, cfg.clone(), value_pool.clone(), key_pool.clone()).await;
+            let result = dispatch(name, per_cache_cfg[name].clone(), value_pool.clone(), key_pool.clone()).await;
             all_results.get_mut(name).unwrap().push(result);
         }
+        remaining.retain(|&name| {
+            let results = &all_results[name];
+            if results.len() < N_MIN { return true; }
+            let stats = AggregatedStats::from_results(results);
+            stats.throughput_ci95_pct >= CI_STOP_PCT
+        });
     }
 
     all_results
@@ -84,6 +140,153 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &HashSet<String>) ->
 
 fn check_info_flag() -> bool {
     std::env::args().any(|a| a == "--info")
+}
+
+fn check_help_flag() -> bool {
+    std::env::args().any(|a| a == "--help" || a == "-h")
+}
+
+fn print_help() {
+    println!("rust-cache-benchmarks — concurrent in-memory cache benchmark\n");
+    println!("USAGE:");
+    println!("  cargo run --release [-- [FLAGS]]\n");
+    println!("FLAGS:");
+    println!("  --size N            cache_size (default: 30000)");
+    println!("  --keys N            num_distinct_keys (default: 480000, i.e. 16× cache_size)");
+    println!("  --tasks N           num_tasks (default: available_parallelism)");
+    println!("  --iters N           num_iterations max (default: 30; adaptive stopping may run fewer)");
+    println!("  --warmup N          warmup_iterations (default: 1)");
+    println!("  --ratio F           read_write_ratio 0.0–1.0 (default: 0.80)");
+    println!("  --value-size N      value size in bytes (default: 5120)");
+    println!("  --zipf F            Zipf exponent (default: 1.07)  sweep 0.8–1.5");
+    println!("  --pattern P         access pattern: zipfian|uniform|sequential (default: zipfian)");
+    println!("  --cold-start        start with empty cache instead of pre-populated");
+    println!("  --key-size N        minimum key string width, zero-padded (default: 0)");
+    println!("  --write-new F       fraction of writes inserting a fresh key (default: 0.0)");
+    println!("  --seed N            RNG seed (default: 42)");
+    println!("  --pool-size N       value pool size (default: 10000)");
+    println!("  --sample-every N    latency sampling rate 1/N (default: 10)");
+    println!("  --caches / -c LIST  comma-separated list of caches to run");
+    println!("  --info              full reference: config, methodology, column definitions");
+    println!("  --help / -h         print this help\n");
+    println!("  All flags accept both space-separated and = forms: --zipf 1.2  --zipf=1.2\n");
+    println!("AVAILABLE CACHES:");
+    println!("  moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
+    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");
+    println!("EXAMPLES:");
+    println!("  cargo run --release                                    # run all caches");
+    println!("  cargo run --release -- -c moka,s3dashmap               # run a subset");
+    println!("  cargo run --release -- --size 10000 --zipf 0.9         # custom config");
+    println!("  cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
+    println!("  cargo run --release -- --info                          # full reference\n");
+}
+
+/// Parse CLI arguments into a BenchConfig and an optional cache filter.
+/// Supports both space-separated (`--size 50000`) and `=`-form (`--size=50000`).
+fn parse_args() -> (BenchConfig, std::collections::HashSet<String>) {
+    let args: Vec<String> = std::env::args().collect();
+    let mut filter = std::collections::HashSet::new();
+
+    // Defaults
+    let mut cache_size          = 30_000usize;
+    let mut num_tasks           = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let mut num_distinct_keys   = 480_000usize;
+    let mut num_iterations      = 30usize;
+    let mut warmup_iterations   = 1usize;
+    let mut read_write_ratio    = 0.8f64;
+    let mut write_new_key_fraction = 0.0f64;
+    let mut value_size          = 5 * 1024usize;
+    let mut value_pool_size     = 10_000usize;
+    let mut zipf_exponent       = 1.07f64;
+    let mut key_size            = 0usize;
+    let mut cold_start          = false;
+    let mut access_pattern      = AccessPattern::Zipfian;
+    let mut rng_seed            = 42u64;
+    let mut latency_sample_every = 10usize;
+
+    // Helper: split a "--flag=value" into ("--flag", "value")
+    fn split_eq(s: &str) -> Option<(&str, &str)> {
+        s.find('=').map(|i| (&s[..i], &s[i+1..]))
+    }
+
+    let mut i = 1usize;
+    while i < args.len() {
+        // Normalise "="-form: "--flag=value" → ("--flag", "value")
+        let (flag, inline_val): (&str, Option<&str>) = if let Some((f, v)) = split_eq(&args[i]) {
+            (f, Some(v))
+        } else {
+            (args[i].as_str(), None)
+        };
+
+        // Grab the next positional token as value, unless an inline value was given.
+        let next = || -> Option<&str> {
+            inline_val.or_else(|| args.get(i + 1).map(String::as_str))
+        };
+        let mut consumed_next = false;
+        macro_rules! take_str { () => {{ let v = next(); if inline_val.is_none() { consumed_next = true; } v }} }
+        macro_rules! take_usize { ($default:expr) => { take_str!().and_then(|v| v.parse().ok()).unwrap_or($default) } }
+        macro_rules! take_f64   { ($default:expr) => { take_str!().and_then(|v| v.parse().ok()).unwrap_or($default) } }
+        macro_rules! take_u64   { ($default:expr) => { take_str!().and_then(|v| v.parse().ok()).unwrap_or($default) } }
+
+        match flag {
+            "--caches" | "-c" => {
+                if let Some(list) = take_str!() {
+                    for name in list.split(',') {
+                        let name = name.trim().to_string();
+                        if !name.is_empty() { filter.insert(name); }
+                    }
+                }
+            }
+            "--size"          => { cache_size        = take_usize!(cache_size);        }
+            "--tasks"         => { num_tasks         = take_usize!(num_tasks);         }
+            "--keys"          => { num_distinct_keys = take_usize!(num_distinct_keys); }
+            "--iters"         => { num_iterations    = take_usize!(num_iterations);    }
+            "--warmup"        => { warmup_iterations = take_usize!(warmup_iterations); }
+            "--ratio"         => { read_write_ratio  = take_f64!(read_write_ratio);    }
+            "--write-new"     => { write_new_key_fraction = take_f64!(write_new_key_fraction); }
+            "--value-size"    => { value_size        = take_usize!(value_size);        }
+            "--pool-size"     => { value_pool_size   = take_usize!(value_pool_size);   }
+            "--zipf"          => { zipf_exponent     = take_f64!(zipf_exponent);       }
+            "--key-size"      => { key_size          = take_usize!(key_size);          }
+            "--cold-start"    => { cold_start        = true;                           }
+            "--seed"          => { rng_seed          = take_u64!(rng_seed);            }
+            "--sample-every"  => { latency_sample_every = take_usize!(latency_sample_every); }
+            "--pattern" => {
+                if let Some(v) = take_str!() {
+                    access_pattern = match v.to_lowercase().as_str() {
+                        "sequential" => AccessPattern::Sequential,
+                        "uniform"    => AccessPattern::Uniform,
+                        _            => AccessPattern::Zipfian,
+                    };
+                }
+            }
+            _ => {}
+        }
+
+        if consumed_next { i += 1; }
+        i += 1;
+    }
+
+    let config = BenchConfig {
+        cache_size,
+        num_tasks,
+        num_keys_per_task: 2_000_000,   // calibrated per cache; not overridable from CLI
+        num_distinct_keys,
+        read_write_ratio,
+        write_new_key_fraction,
+        value_size,
+        num_iterations,
+        warmup_iterations,
+        access_pattern,
+        zipf_exponent,
+        cold_start,
+        key_size,
+        value_pool_size,
+        latency_sample_every,
+        rng_seed,
+    };
+
+    (config, filter)
 }
 
 fn print_info() {
@@ -108,11 +311,13 @@ fn print_info() {
     println!("    introduce artificial OS scheduling noise.");
 
     println!();
-    println!("  num_keys_per_task   = 500,000 operations");
-    println!("    Operations executed per task. This is the ops-volume knob only — it is");
-    println!("    deliberately decoupled from num_distinct_keys so that increasing run");
-    println!("    length does not accidentally expand the keyspace and collapse the hit rate.");
-    println!("    On an 8-core machine this yields ~4M total ops per iteration.");
+    println!("  num_keys_per_task   = calibrated per cache (max 2,000,000)");
+    println!("    Set automatically by a 200 K-op calibration pass before warmup begins.");
+    println!("    Target: each iteration runs for ~3 s of wall time. Formula:");
+    println!("      target = clamp(3.0 × cal_throughput / num_tasks, 500 K, 2 M)");
+    println!("    Without calibration, a global-mutex cache running 10× slower than a");
+    println!("    sharded cache would spend 10× longer per iteration and ~10× longer");
+    println!("    overall, despite converging statistically just as quickly.");
 
     println!();
     println!("  num_distinct_keys   = 480,000  (16× cache_size)");
@@ -143,18 +348,20 @@ fn print_info() {
     println!("    the benchmark would favour implementations without zero-copy reads.");
 
     println!();
-    println!("  num_iterations      = 7");
-    println!("    Number of timed measurement runs per cache. With Bessel's correction");
-    println!("    (dividing by N-1 = 6 degrees of freedom) this gives ~20% tighter");
-    println!("    confidence intervals than 5 runs. An odd number ensures the median is");
-    println!("    always a real observation, not an interpolation.");
+    println!("  num_iterations      = 30  (maximum; adaptive stopping may run fewer)");
+    println!("    Maximum timed measurement runs per cache. A cache stops early once it");
+    println!("    has ≥ 15 samples and its 95% CI drops below 0.75%% of the mean.");
+    println!("    Typical fast sharded caches converge in 15–20 iterations; slow");
+    println!("    mutex-saturated caches often converge in fewer due to low variance.");
 
     println!();
     println!("  warmup_iterations   = 1");
-    println!("    Full-pass iterations run before measurement begins. One pass is sufficient");
-    println!("    to fill each cache to steady-state, warm branch predictors and instruction");
-    println!("    caches, and trigger OS huge-page promotions. Without warmup, first-run");
-    println!("    throughput is typically 20–40% lower and reflects cold-start behaviour.");
+    println!("    Full passes run before measurement begins. One pass is sufficient because");
+    println!("    each run_bench call pre-populates the cache before its timed loop (so");
+    println!("    warmup is not needed for cache fill), and the calibrated ~3 s iteration");
+    println!("    length is long enough for branch predictor training and CPU Turbo Boost");
+    println!("    to engage. A 500 ms sleep after warmup lets the CPU governor settle.");
+    println!("    Three passes were needed historically when iterations lasted < 0.5 s.");
 
     println!();
     println!("  access_pattern      = Zipfian");
@@ -195,10 +402,12 @@ fn print_info() {
 
     println!();
     println!("  latency_sample_every = 10  (~10% sampling rate)");
-    println!("    Record a latency observation every Nth operation (deterministic modulo,");
-    println!("    no RNG cost). At 10% sampling, a 4M-op run produces ~400K latency points,");
-    println!("    more than enough for accurate p50/p99 estimates. Sampling every op adds");
-    println!("    ~5–10 ns of Instant::now() overhead per operation, distorting results.");
+    println!("    Record a latency observation with probability 1/N per operation, using");
+    println!("    Bernoulli sampling from the task's existing RNG. At N=10 (~10% rate),");
+    println!("    a 4M-op run produces ~400K latency points — enough for accurate p50/p99.");
+    println!("    Bernoulli sampling avoids phase-locking with periodic cache slow paths");
+    println!("    (e.g. every-N-th insert triggers a background eviction pass) that");
+    println!("    deterministic modulo sampling could systematically miss or always hit.");
 
     println!();
     println!("  rng_seed            = 42");
@@ -235,10 +444,11 @@ fn print_info() {
     println!("    when the CPU is cold (first) or thermally throttled (last).\n");
 
     println!("  Warmup phase");
-    println!("    Before measurement, each cache executes warmup_iterations full passes.");
-    println!("    This fills internal data structures to steady-state, primes the branch");
-    println!("    predictor and instruction cache for the eviction policy's hot paths, and");
-    println!("    allows the OS to promote frequently-touched pages to huge pages.\n");
+    println!("    Before measurement, each cache executes one full pass using its calibrated");
+    println!("    ops count (~3 s). Each run_bench call already pre-populates the cache");
+    println!("    before its timed loop, so warmup is not needed for fill — it exists to");
+    println!("    train branch predictors, warm instruction caches, and allow Turbo Boost");
+    println!("    to engage. A single ~3 s pass is sufficient for all three goals.\n");
 
     println!("  Decoupled keyspace and ops volume");
     println!("    num_distinct_keys governs the Zipf distribution shape (and thus hit rate)");
@@ -246,11 +456,28 @@ fn print_info() {
     println!("    for more statistical power does not accidentally inflate the keyspace,");
     println!("    change the fill ratio, or alter which caches are under eviction pressure.\n");
 
-    println!("  Deterministic latency sampling");
-    println!("    Latency is sampled every latency_sample_every-th operation via a modulo");
-    println!("    counter — no random number generation, no branch misprediction cost.");
-    println!("    Samples are collected in a per-task Vec and aggregated after all tasks");
-    println!("    complete, avoiding any synchronisation overhead during measurement.\n");
+    println!("  Per-cache ops calibration");
+    println!("    Before warmup, each cache runs a 200 K-op/task calibration pass. The");
+    println!("    measured throughput sets num_keys_per_task = clamp(3 s × throughput /");
+    println!("    num_tasks, 500 K, 2 M), targeting ~3 s wall time per iteration.");
+    println!("    A global-Mutex cache running 10× slower than a sharded cache would");
+    println!("    otherwise take 10× longer per iteration (and ~10× longer overall) with");
+    println!("    no statistical benefit — calibration eliminates that imbalance.\n");
+
+    println!("  Adaptive early stopping");
+    println!("    After each measurement pass, any cache with ≥ 15 samples whose 95% CI");
+    println!("    is below 0.75%% of its mean throughput is removed from the active set.");
+    println!("    Remaining caches are re-shuffled and iterated until all converge or");
+    println!("    num_iterations is reached. The actual iteration count per cache is");
+    println!("    shown in the 'n' column of the output table.\n");
+
+    println!("  Bernoulli latency sampling");
+    println!("    Latency is sampled with probability 1/latency_sample_every per operation,");
+    println!("    using a Bernoulli draw from the task's existing StdRng. This avoids");
+    println!("    phase-locking with periodic cache slow paths that deterministic modulo");
+    println!("    sampling can systematically miss or always hit. Samples are collected in");
+    println!("    per-task Vecs and aggregated after all tasks complete, with no shared");
+    println!("    state in the hot path.\n");
 
     println!("━━━  ACCURACY AND STATISTICAL CORRECTNESS  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
@@ -294,12 +521,19 @@ fn print_info() {
     println!("    elapsed time correctly penalises contention: a task blocked on a hot shard");
     println!("    lock extends wall time and reduces reported throughput, as it should.\n");
 
-    println!("  Effective ops/sec = throughput × hit_rate");
-    println!("    A cache that is fast but evicts aggressively (low hit rate) serves fewer");
-    println!("    useful requests than a slightly slower cache with a better policy.");
-    println!("    Effective ops/sec combines both dimensions into a single figure of merit,");
-    println!("    preventing a cache from winning purely on raw throughput while silently");
-    println!("    missing most of its cache requests.\n");
+    println!("  Per-iteration latency percentiles");
+    println!("    p50 and p99 are computed per iteration (from each iteration's sampled");
+    println!("    latencies), and the reported values are the median of those per-iteration");
+    println!("    estimates. Pooling all samples before computing percentiles is incorrect:");
+    println!("    a single noisy iteration inflates the aggregate tail and the result is");
+    println!("    not representative of any actual run.\n");
+
+    println!("  95%% confidence interval on hit rate");
+    println!("    The ±hitci column reports the CI half-width in absolute percentage");
+    println!("    points, not relative to the mean. A value of ±0.05 means the true");
+    println!("    steady-state hit rate is within ±0.05 pp of the reported value at 95%%");
+    println!("    confidence. Hit rate CI is typically very tight (< 0.1 pp) because");
+    println!("    it is a count ratio over millions of operations.\n");
 
     println!("━━━  OUTPUT COLUMN REFERENCE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
@@ -309,88 +543,135 @@ fn print_info() {
     println!("    is used instead of the mean to suppress single-iteration outliers caused");
     println!("    by thermal throttling or OS scheduling.\n");
 
+    println!("  ±ci95");
+    println!("    Half-width of the 95% confidence interval as a percentage of the mean.");
+    println!("    Computed as t(0.975, n-1) × stddev / (√n × mean) × 100, where n is the");
+    println!("    actual iteration count for this cache (see the 'n' column). Two caches");
+    println!("    whose ±ci95 ranges do not overlap are distinguishable at the 95% level.");
+    println!("    Below ±1% = very tight; above ±5% = treat with caution.\n");
+
     println!("  cv%");
     println!("    Coefficient of variation: stddev / mean × 100, computed over the per-");
-    println!("    iteration throughput samples. Measures result stability, not speed.");
+    println!("    iteration throughput samples. Measures run-to-run stability.");
     println!("    cv% < 3%  — stable, trustworthy measurement.");
     println!("    cv% 3–10% — mild noise; interpret with care.");
-    println!("    cv% > 10% — noisy run; hardware or OS interference is significant.\n");
+    println!("    cv% > 10% — noisy run; marked with '!' in the table.\n");
+
+    println!("  n");
+    println!("    Actual number of measurement iterations run for this cache. With adaptive");
+    println!("    early stopping, fast-converging caches may run fewer than num_iterations.");
+    println!("    A small n with a tight ±ci95 means the cache converged quickly and");
+    println!("    additional iterations would not meaningfully narrow the CI.\n");
 
     println!("  p50µs");
-    println!("    Median per-operation latency in microseconds (50th percentile). Reflects");
-    println!("    typical latency under the steady-state workload. Sampled every");
-    println!("    latency_sample_every-th operation to avoid Instant::now() overhead in");
-    println!("    the hot path.\n");
+    println!("    Median of per-iteration p50 latencies in microseconds. Computed by");
+    println!("    taking the 50th percentile of each iteration's sampled latencies");
+    println!("    separately, then taking the median across all iterations. Reflects");
+    println!("    the typical latency of a representative single run.\n");
 
     println!("  p99µs");
-    println!("    99th-percentile per-operation latency in microseconds. The worst latency");
-    println!("    seen by roughly 1 in 100 operations. High p99 often signals lock contention");
-    println!("    on a hot shard or an expensive background eviction pass.\n");
+    println!("    Median of per-iteration p99 latencies in microseconds. Computed");
+    println!("    per-iteration then summarised with the median — avoids the pooling");
+    println!("    bias where one noisy iteration inflates the aggregate tail. High p99");
+    println!("    often signals lock contention or an expensive background eviction pass.\n");
 
-    println!("  tail");
-    println!("    Tail latency amplification: p99µs − p50µs. Measures how much worse the");
-    println!("    slowest operations are compared to the median. A small tail (< 1 µs)");
-    println!("    indicates consistent per-operation cost; a large tail signals occasional");
-    println!("    stalls from lock contention, background eviction, or OS scheduling.\n");
+    println!("  tailµs");
+    println!("    Tail latency amplification: p99µs − p50µs (both medians), in µs. Measures");
+    println!("    how much worse the slowest operations are compared to the median.");
+    println!("    A small tail (< 1 µs) indicates consistent cost; a large tail signals");
+    println!("    occasional stalls from lock contention, eviction, or OS scheduling.\n");
+
+    println!("  p99cv%");
+    println!("    Coefficient of variation of per-iteration p99 latencies. Measures");
+    println!("    tail latency stability across runs: low = consistent tail behaviour;");
+    println!("    high = occasional latency spikes that may be invisible in the median.\n");
+
+    println!("  wp99µs");
+    println!("    Median of per-iteration write-only p99 latencies in microseconds. Computed");
+    println!("    from write operations only, using the same per-iteration-then-median method");
+    println!("    as p99µs. For mutex-backed caches (lrucache, schnellru, etc.), writes hold");
+    println!("    an exclusive lock that blocks all concurrent readers; wp99µs isolates that");
+    println!("    cost from the read-dominated p99. Shown as '--' if no write samples exist.\n");
 
     println!("  hit%");
     println!("    Cache hit rate — the fraction of read operations that found the requested");
     println!("    key in cache. Purely a function of the eviction policy and the workload's");
     println!("    access pattern; unaffected by concurrency or value size. Higher is better.\n");
 
-    println!("  eff.ops/s");
-    println!("    Effective ops/sec = ops/sec × hit_rate. Combines throughput and hit rate");
-    println!("    into a single figure of merit. A cache that is fast but evicts aggressively");
-    println!("    (low hit%) will score lower than a slightly slower cache with a better");
-    println!("    eviction policy. Use this column for an apples-to-apples comparison when");
-    println!("    caches differ on both axes.\n");
+    println!("  ±hitci");
+    println!("    95%% confidence interval half-width for hit rate, in absolute percentage");
+    println!("    points. E.g. '±0.05' means the true hit rate is within ±0.05 pp at 95%%");
+    println!("    confidence. Typically < 0.1 pp due to the large sample size.\n");
+
+    println!("  Latency measurement floor");
+    println!("    Each sampled latency is bracketed by two TSC reads (Instant::now() +");
+    println!("    elapsed()). On Linux via vDSO, each read costs ~10–20 ns, so the combined");
+    println!("    overhead is ~20–40 ns. For the fastest caches (p50 ≈ 20–50 ns), this floor");
+    println!("    inflates reported p50/p99 by a significant fraction. Treat latency numbers");
+    println!("    as indicative of relative ordering rather than absolute wall-clock cost.");
+    println!("    Throughput (ops/sec) is not affected by this floor.\n");
+
+    println!("━━━  CLI FLAGS  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
+
+    println!("  --size N            cache_size (default: 30000)");
+    println!("  --keys N            num_distinct_keys (default: 480000, i.e. 16× cache_size)");
+    println!("  --tasks N           num_tasks (default: available_parallelism)");
+    println!("  --iters N           num_iterations / max iterations (default: 30)");
+    println!("  --warmup N          warmup_iterations (default: 1)");
+    println!("  --ratio F           read_write_ratio 0.0–1.0 (default: 0.80)");
+    println!("  --value-size N      value size in bytes (default: 5120)");
+    println!("  --zipf F            Zipf exponent (default: 1.07)  sweep 0.8–1.5");
+    println!("  --pattern P         access pattern: zipfian|uniform|sequential (default: zipfian)");
+    println!("  --cold-start        start with empty cache instead of pre-populated");
+    println!("  --key-size N        minimum key string width, zero-padded (default: 0)");
+    println!("  --write-new F       fraction of writes inserting a fresh key (default: 0.0)");
+    println!("  --seed N            RNG seed (default: 42)");
+    println!("  --pool-size N       value pool size (default: 10000)");
+    println!("  --sample-every N    latency sampling rate 1/N (default: 10)");
+    println!("  --caches / -c LIST  comma-separated list of caches to run");
+    println!("  --info              print this full reference");
+    println!("  --help / -h         print brief flag summary\n");
+
+    println!("  All flags accept both space-separated and = forms:");
+    println!("    --zipf 1.2    --zipf=1.2\n");
 
     println!("  Available caches:");
     println!("    moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
     println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");
 
     println!("  Usage:");
-    println!("    cargo run --release                        # run all caches");
-    println!("    cargo run --release -- -c moka,s3dashmap  # run a subset");
-    println!("    cargo run --release -- --info              # print this reference\n");
+    println!("    cargo run --release                                    # run all caches");
+    println!("    cargo run --release -- -c moka,s3dashmap               # run a subset");
+    println!("    cargo run --release -- --size 10000 --zipf 0.9         # custom config");
+    println!("    cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
+    println!("    cargo run --release -- --info                          # print this reference\n");
 }
 
-fn parse_filter() -> HashSet<String> {
-    let args: Vec<String> = std::env::args().collect();
-    let mut filter = HashSet::new();
-    let mut i = 1;
-    while i < args.len() {
-        if args[i] == "--caches" || args[i] == "-c" {
-            if let Some(list) = args.get(i + 1) {
-                for name in list.split(',') {
-                    let name = name.trim().to_string();
-                    if !name.is_empty() {
-                        filter.insert(name);
-                    }
-                }
-                i += 1;
-            }
-        } else if let Some(val) = args[i].strip_prefix("--caches=") {
-            for name in val.split(',') {
-                let name = name.trim().to_string();
-                if !name.is_empty() {
-                    filter.insert(name);
-                }
-            }
-        }
-        i += 1;
+
+/// Format a u64 with comma thousands-separators for human readability.
+/// `26281650` → `"26,281,650"`
+fn fmt_n(n: u64) -> String {
+    let s = n.to_string();
+    let mut result = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 { result.push(','); }
+        result.push(ch);
     }
-    filter
+    result.chars().rev().collect()
 }
 
 #[tokio::main]
 async fn main() {
+    if check_help_flag() {
+        print_help();
+        return;
+    }
     if check_info_flag() {
         print_info();
         return;
     }
 
-    let filter = parse_filter();
+    let (config, filter) = parse_args();
     if !filter.is_empty() {
         println!("filtering to: {}", {
             let mut names: Vec<&str> = filter.iter().map(String::as_str).collect();
@@ -399,30 +680,11 @@ async fn main() {
         });
     }
 
-    let config = BenchConfig {
-        cache_size: 30_000,
-        num_tasks: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
-        num_keys_per_task: 500_000,    // ops volume only — independent of keyspace
-        num_distinct_keys: 480_000,    // 16× cache_size → ~6% fill ratio, stresses eviction
-        read_write_ratio: 0.8,
-        write_new_key_fraction: 0.0,  // all writes update existing Zipf keys; set > 0 for insert-heavy workloads
-        value_size: 5*1024,
-        num_iterations: 7,  // N=7: Bessel's N−1=6 dof gives ~20% tighter CI than 5 runs
-        warmup_iterations: 1,  // 1 pass: fills cache, stabilises branch predictors
-        access_pattern: AccessPattern::Zipfian,
-        zipf_exponent: 1.07,           // 1.07 ≈ 80/20 hotspot; sweep 0.8–1.5 to stress eviction policies
-        cold_start: false,             // false = steady-state; true = cold ramp-up
-        key_size: 0,                   // 0 = natural numeric lengths; set e.g. 32 for UUID-length keys
-        value_pool_size: 10_000,
-        latency_sample_every: 10,      // sample every 10th op → ~10% rate, deterministic, no RNG cost
-        rng_seed: 42,
-    };
-
     let cfg = Arc::new(config);
-    println!("cache_size={} keys={}x ops={}M/run value={}KB r/w={:.0}/{:.0} n={} warmup={} pattern={:?} zipf={:.2} key_size={} cold={}",
+    println!("cache_size={} tasks={} keys={}x value={}KB r/w={:.0}/{:.0} n={} warmup={} pattern={:?} zipf={:.2} key_size={} cold-start={}",
              cfg.cache_size,
+             cfg.num_tasks,
              cfg.num_distinct_keys / cfg.cache_size,
-             cfg.num_tasks * cfg.num_keys_per_task / 1_000_000,
              cfg.value_size / 1024,
              cfg.read_write_ratio * 100.0,
              (1.0 - cfg.read_write_ratio) * 100.0,
@@ -431,7 +693,7 @@ async fn main() {
              cfg.access_pattern,
              cfg.zipf_exponent,
              cfg.key_size,
-             cfg.cold_start);
+             if cfg.cold_start { "yes" } else { "no" });
 
     // Verify access distribution once, deterministically, before any benchmark runs.
     // This avoids relying on non-deterministic HashMap iteration to pick the "first" cache.
@@ -439,7 +701,7 @@ async fn main() {
     let access_counts = collect_access_distribution(&cfg);
     let (top_20_pct, key_coverage) = verify_access_distribution(&access_counts, total_keys);
     let zipf_ok = top_20_pct >= 70.0 && top_20_pct <= 99.0 && key_coverage < 100.0;
-    println!("zipf: top-20% got {:.1}% of ops, {:.1}% keys hit  {}",
+    println!("zipf: top-20% got {:.1}% of ops, {:.1}% key coverage  {}",
              top_20_pct, key_coverage,
              if zipf_ok { "OK" } else { "WARN: unexpected distribution" });
 
@@ -456,41 +718,70 @@ async fn main() {
     stats_map.sort_by(|a, b| b.1.throughput_median.partial_cmp(&a.1.throughput_median).unwrap());
 
     // Print combined results table
-    println!("\n{:<12} {:>11} {:>6} {:>8} {:>8} {:>8} {:>9} {:>11}",
-             "cache", "ops/sec", "cv%", "p50µs", "p99µs", "tail", "hit%", "eff.ops/s");
-    println!("{}", "-".repeat(78));
+    println!("\n{BOLD}{:<12} {:>11} {:>6} {:>7} {:>4} {:>7} {:>7} {:>6} {:>7} {:>7} {:>7} {:>7}{RESET}",
+             "cache", "ops/sec", "±ci95", "cv%", "n", "p50µs", "p99µs", "tailµs", "p99cv%", "wp99µs", "hit%", "±hitci");
+    println!("{}", "─".repeat(99));
 
     for (name, stats) in &stats_map {
-        let p50_us = stats.latency_p50 / 1000.0;
-        let p99_us = stats.latency_p99 / 1000.0;
-        let tail = p99_us - p50_us;
-        let eff = stats.throughput_median * stats.hit_rate_mean;
-        println!("{:<12} {:>11.0} {:>5.1}% {:>8.2} {:>8.2} {:>8.2} {:>8.1}% {:>11.0}",
+        let p50_us  = stats.latency_p50_median / 1000.0;
+        let p99_us  = stats.latency_p99_median / 1000.0;
+        let tail    = p99_us - p50_us;
+        let wp99_us = stats.write_p99_median / 1000.0;
+        // Flag throughput cv% > 10 with '!' to make noisy runs obvious at a glance.
+        let cv_str = if stats.throughput_cv > 10.0 {
+            format!("{:.1}%!", stats.throughput_cv)
+        } else {
+            format!("{:.1}%", stats.throughput_cv)
+        };
+        // Hit rate CI in absolute percentage points (e.g. "±0.008" means ±0.008 pp).
+        // Three decimal places avoids the misleading "±0.00" display when CI is very tight but nonzero.
+        let hitci_str = format!("±{:.3}", stats.hit_rate_ci95_pp);
+        // wp99µs: show "--" when no write samples exist (pure read-only run or write_new disabled)
+        let wp99_str = if wp99_us > 0.0 { format!("{:.2}", wp99_us) } else { "--".to_string() };
+        let ops_str = fmt_n(stats.throughput_median.round() as u64);
+        println!("{:<12} {:>11} {:>5.1}% {:>7} {:>4} {:>7.2} {:>7.2} {:>6.2} {:>6.1}% {:>7} {:>6.1}% {:>7}",
                  name,
-                 stats.throughput_median,
-                 stats.throughput_cv,
+                 ops_str,
+                 stats.throughput_ci95_pct,
+                 cv_str,
+                 stats.iterations,
                  p50_us, p99_us, tail,
+                 stats.latency_p99_cv,
+                 wp99_str,
                  stats.hit_rate_mean * 100.0,
-                 eff);
+                 hitci_str);
     }
 
+    // Noisy-run footnote: only printed when at least one cache triggered the cv%>10% flag.
+    if stats_map.iter().any(|(_, s)| s.throughput_cv > 10.0) {
+        println!("  (!) cv% > 10%: throughput is noisy — consider rerunning on a quieter system");
+    }
+
+    println!("{DIM}  legend: ops/sec=throughput  ±ci95=95% CI  cv%=variability  tailµs=p99−p50  wp99µs=write p99  ±hitci=hit-rate CI{RESET}");
+
     // Overall winners
-    let (best_throughput, _) = &stats_map[0];
+    let (best_throughput, best_throughput_stats) = &stats_map[0];
     let best_latency = stats_map.iter()
-        .min_by(|a, b| a.1.latency_p99.partial_cmp(&b.1.latency_p99).unwrap())
+        .min_by(|a, b| a.1.latency_p99_median.partial_cmp(&b.1.latency_p99_median).unwrap())
         .unwrap();
     let best_consistency = stats_map.iter()
         .min_by(|a, b| {
-            let a_amp = a.1.latency_p99 - a.1.latency_p50;
-            let b_amp = b.1.latency_p99 - b.1.latency_p50;
+            let a_amp = a.1.latency_p99_median - a.1.latency_p50_median;
+            let b_amp = b.1.latency_p99_median - b.1.latency_p50_median;
             a_amp.partial_cmp(&b_amp).unwrap()
         })
         .unwrap();
 
-    println!("\nthroughput: {}  p99-latency: {}  consistency: {}",
-             best_throughput,
-             best_latency.0,
-             best_consistency.0);
+    let best_tp_str = fmt_n(best_throughput_stats.throughput_median.round() as u64);
+    let best_p99_us = best_latency.1.latency_p99_median / 1000.0;
+    let best_tail_us = (best_consistency.1.latency_p99_median - best_consistency.1.latency_p50_median) / 1000.0;
+    // Highlight winner names in bold green when comparing multiple caches.
+    let multi = stats_map.len() > 1;
+    let w = |s: &str| -> String {
+        if multi { format!("{BOLD}{GREEN}{s}{RESET}") } else { s.to_string() }
+    };
+    println!("\nthroughput: {} ({} ops/s)  p99-latency: {} ({:.2} µs)  consistency: {} (tail {:.2} µs)",
+             w(best_throughput), best_tp_str, w(best_latency.0), best_p99_us, w(best_consistency.0), best_tail_us);
 
     let elapsed = bench_start.elapsed();
     println!("total time: {:.1}s", elapsed.as_secs_f64());
