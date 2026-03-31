@@ -4,28 +4,28 @@ use std::sync::Arc;
 use rand::prelude::*;
 use rand_distr::Zipf;
 
-pub mod moka;
-pub mod quick_cache;
-pub mod schnellru;
-pub mod stretto;
-pub mod lrucache;
-pub mod tinyufo;
-pub mod minimoka;
-pub mod foyer_cache;
 pub mod cached_lru;
 pub mod clru_cache;
+pub mod foyer_cache;
+pub mod lrucache;
 pub mod lrumem;
-pub mod sieve;
-pub mod two_queue;
+pub mod minimoka;
+pub mod moka;
 pub mod neocache;
+pub mod quick_cache;
+pub mod schnellru;
+pub mod sieve;
+pub mod stretto;
+pub mod tinyufo;
+pub mod two_queue;
 
 #[derive(Debug, Clone, Copy)]
 pub enum AccessPattern {
     #[allow(dead_code)]
-    Sequential,  // Original pattern: each task accesses its own key range
+    Sequential, // Original pattern: each task accesses its own key range
     #[allow(dead_code)]
-    Uniform,     // Uniform random: all keys equally likely
-    Zipfian,     // Zipfian (80/20): realistic hotspot behavior
+    Uniform, // Uniform random: all keys equally likely
+    Zipfian, // Zipfian (80/20): realistic hotspot behavior
 }
 
 #[derive(Debug, Clone)]
@@ -64,11 +64,11 @@ pub struct BenchResults {
     #[allow(dead_code)]
     pub total_ops: usize,
     #[allow(dead_code)]
-    pub total_reads: usize,       // Actual read operations performed
+    pub total_reads: usize, // Actual read operations performed
     #[allow(dead_code)]
     pub total_hits: usize,
-    pub latencies_ns: Vec<u64>,         // Sampled latencies (reads + writes) in nanoseconds
-    pub write_latencies_ns: Vec<u64>,   // Sampled write-only latencies in nanoseconds
+    pub latencies_ns: Vec<u64>, // Sampled latencies (reads + writes) in nanoseconds
+    pub write_latencies_ns: Vec<u64>, // Sampled write-only latencies in nanoseconds
 }
 
 pub fn generate_fixed_value(size: usize) -> String {
@@ -97,14 +97,18 @@ pub fn generate_value_pool(pool_size: usize, value_size: usize) -> Arc<Vec<Arc<S
 ///   [0, total_keys)       — primary Zipf keyspace
 ///   [total_keys, num_keys) — fresh-insert keyspace for write_new_key_fraction > 0
 pub fn generate_key_pool(num_keys: usize, key_size: usize) -> Arc<Vec<String>> {
-    Arc::new((0..num_keys).map(|i| {
-        let s = i.to_string();
-        if key_size > s.len() {
-            format!("{:0>width$}", i, width = key_size)
-        } else {
-            s
-        }
-    }).collect())
+    Arc::new(
+        (0..num_keys)
+            .map(|i| {
+                let s = i.to_string();
+                if key_size > s.len() {
+                    format!("{:0>width$}", i, width = key_size)
+                } else {
+                    s
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Returns the number of primary benchmark keys (the Zipf keyspace).
@@ -123,9 +127,7 @@ pub struct KeyGenerator {
 impl KeyGenerator {
     pub fn new(pattern: AccessPattern, total_keys: usize, zipf_exponent: f64) -> Self {
         let zipf = match pattern {
-            AccessPattern::Zipfian => {
-                Some(Zipf::new(total_keys as f64, zipf_exponent).unwrap())
-            }
+            AccessPattern::Zipfian => Some(Zipf::new(total_keys as f64, zipf_exponent).unwrap()),
             _ => None,
         };
 
@@ -162,17 +164,40 @@ impl KeyGenerator {
 /// N_MIN=15..num_iterations=30) plus common larger values.
 pub fn t_critical_95(df: usize) -> f64 {
     match df {
-        1  => 12.706, 2  => 4.303, 3  => 3.182, 4  => 2.776,
-        5  => 2.571,  6  => 2.447, 7  => 2.365, 8  => 2.306,
-        9  => 2.262,  10 => 2.228, 11 => 2.201, 12 => 2.179,
-        13 => 2.160,  14 => 2.145, 15 => 2.131,
-        16 => 2.120,  17 => 2.110, 18 => 2.101, 19 => 2.093,
+        1 => 12.706,
+        2 => 4.303,
+        3 => 3.182,
+        4 => 2.776,
+        5 => 2.571,
+        6 => 2.447,
+        7 => 2.365,
+        8 => 2.306,
+        9 => 2.262,
+        10 => 2.228,
+        11 => 2.201,
+        12 => 2.179,
+        13 => 2.160,
+        14 => 2.145,
+        15 => 2.131,
+        16 => 2.120,
+        17 => 2.110,
+        18 => 2.101,
+        19 => 2.093,
         20 => 2.086,
-        21 => 2.080,  22 => 2.074, 23 => 2.069, 24 => 2.064,
+        21 => 2.080,
+        22 => 2.074,
+        23 => 2.069,
+        24 => 2.064,
         25 => 2.060,
-        26 => 2.056,  27 => 2.052, 28 => 2.048,
-        29 => 2.045,  30 => 2.042, 40 => 2.021,
-        60 => 2.000,  120 => 1.980, _ => 1.960,
+        26 => 2.056,
+        27 => 2.052,
+        28 => 2.048,
+        29 => 2.045,
+        30 => 2.042,
+        40 => 2.021,
+        60 => 2.000,
+        120 => 1.980,
+        _ => 1.960,
     }
 }
 
@@ -195,9 +220,7 @@ pub fn calculate_statistics(values: &[f64]) -> (f64, f64, f64, f64) {
     // Bessel's correction: divide by N-1 (sample variance, not population variance).
     // With as few as 5 iterations, using N understates stddev by ~sqrt(5/4) ≈ 12%.
     let variance = if values.len() > 1 {
-        values.iter()
-            .map(|v| (v - mean).powi(2))
-            .sum::<f64>() / (values.len() - 1) as f64
+        values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (values.len() - 1) as f64
     } else {
         0.0
     };
@@ -278,7 +301,11 @@ impl AggregatedStats {
         let n = throughputs.len();
         let t = t_critical_95(n.saturating_sub(1));
         let ci_half = t * tp_stddev / (n as f64).sqrt();
-        let tp_ci95_pct = if tp_mean > 0.0 { ci_half / tp_mean * 100.0 } else { 0.0 };
+        let tp_ci95_pct = if tp_mean > 0.0 {
+            ci_half / tp_mean * 100.0
+        } else {
+            0.0
+        };
 
         // Hit rate with 95% CI in percentage points.
         // CI is on the raw fraction [0,1]; multiply by 100 to convert to pp.
@@ -358,14 +385,18 @@ pub fn verify_access_distribution(
     }
 
     let mut sorted: Vec<_> = key_access_counts.iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(a.1));  // Sort by access count descending
+    sorted.sort_by(|a, b| b.1.cmp(a.1)); // Sort by access count descending
 
     // Compute 80/20 over ACCESSED keys only. Using total_keys would include the
     // (potentially large) unaccessed tail: take(total_keys*0.2) on a smaller
     // accessed-key list consumes everything, always returning 100% — a vacuous result.
     let accessed_keys = key_access_counts.len();
     let top_20_pct_count = ((accessed_keys as f64 * 0.2).ceil() as usize).max(1);
-    let top_20_requests: usize = sorted.iter().take(top_20_pct_count).map(|(_, &count)| count).sum();
+    let top_20_requests: usize = sorted
+        .iter()
+        .take(top_20_pct_count)
+        .map(|(_, &count)| count)
+        .sum();
     let total_requests: usize = sorted.iter().map(|(_, &count)| count).sum();
 
     let top_20_percentage = (top_20_requests as f64 / total_requests as f64) * 100.0;
