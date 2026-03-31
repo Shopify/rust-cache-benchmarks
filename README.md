@@ -2,6 +2,25 @@
 
 Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, and latency across 14 caching libraries under a realistic Zipfian workload.
 
+## Benchmark Output
+<img width="1315" height="555" alt="image" src="https://github.com/user-attachments/assets/d8554963-8711-447a-a8df-7dc96a29d8e3" />
+
+### Bachmark machine specs:
+
+ | Component | Details |
+ |---|---|
+ | **CPU** | Intel Xeon Platinum 8581C @ 2.10GHz |
+ | **Cores/Threads** | 4 cores / 8 threads (1 socket, SMT enabled) |
+ | **Architecture** | x86_64 |
+ | **Memory** | 62 GB (61 GB available) |
+ | **Swap** | None |
+ | **Disk** | 9.7 GB (3.3 GB free, 65% used) |
+ | **OS** | Debian 12 (Bookworm) |
+ | **Kernel** | 6.1.0-43-cloud-amd64 |
+ | **Machine Type** | n4-highmem-8 |
+
+
+
 ## Caches compared
 
 | Crate | Strategy |
@@ -50,26 +69,6 @@ cargo run --release -- --info
 > **Note:** `.cargo/config.toml` sets `-C target-cpu=native` so the binary is
 > optimised for the machine it is built on. Do not compare binaries built on
 > different machines.
-
-## Output
-
-<img width="1315" height="555" alt="image" src="https://github.com/user-attachments/assets/d8554963-8711-447a-a8df-7dc96a29d8e3" />
-
-
-### Bachmark machine specs:
-
- | Component | Details |
- |---|---|
- | **CPU** | Intel Xeon Platinum 8581C @ 2.10GHz |
- | **Cores/Threads** | 4 cores / 8 threads (1 socket, SMT enabled) |
- | **Architecture** | x86_64 |
- | **Memory** | 62 GB (61 GB available) |
- | **Swap** | None |
- | **Disk** | 9.7 GB (3.3 GB free, 65% used) |
- | **OS** | Debian 12 (Bookworm) |
- | **Kernel** | 6.1.0-43-cloud-amd64 |
- | **Machine Type** | n4-highmem-8 |
-
 
 ### Output column definitions
 
