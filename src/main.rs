@@ -820,7 +820,7 @@ async fn main() {
     let total_keys = total_benchmark_keys(&cfg);
     let access_counts = collect_access_distribution(&cfg);
     let (top_20_pct, key_coverage) = verify_access_distribution(&access_counts, total_keys);
-    let zipf_ok = top_20_pct >= 70.0 && top_20_pct <= 99.0 && key_coverage < 100.0;
+    let zipf_ok = (70.0..=99.0).contains(&top_20_pct) && key_coverage < 100.0;
     println!(
         "zipf: top-20% got {:.1}% of ops, {:.1}% key coverage  {}",
         top_20_pct,
