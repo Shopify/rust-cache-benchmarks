@@ -53,10 +53,23 @@ cargo run --release -- --info
 
 ## Output
 
-<img width="964" height="465" alt="image" src="https://github.com/user-attachments/assets/bf0fd4a5-5773-48a9-80c5-f77fcba19752" />
+<img width="1315" height="555" alt="image" src="https://github.com/user-attachments/assets/d8554963-8711-447a-a8df-7dc96a29d8e3" />
 
 
-> Numbers above are illustrative — actual values depend on hardware and CPU count.
+### Bachmark machine specs:
+
+ | Component | Details |
+ |---|---|
+ | **CPU** | Intel Xeon Platinum 8581C @ 2.10GHz |
+ | **Cores/Threads** | 4 cores / 8 threads (1 socket, SMT enabled) |
+ | **Architecture** | x86_64 |
+ | **Memory** | 62 GB (61 GB available) |
+ | **Swap** | None |
+ | **Disk** | 9.7 GB (3.3 GB free, 65% used) |
+ | **OS** | Debian 12 (Bookworm) |
+ | **Kernel** | 6.1.0-43-cloud-amd64 |
+ | **Machine Type** | n4-highmem-8 |
+
 
 ### Output column definitions
 
