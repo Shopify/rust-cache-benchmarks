@@ -159,11 +159,11 @@ dependencies = [
  "lru-mem",
  "mini-moka",
  "moka",
+ "neocache",
  "parking_lot",
  "quick_cache",
  "rand 0.10.0",
  "rand_distr",
- "s3dashmap",
  "schnellru",
  "sieve-cache",
  "stretto",
@@ -1087,6 +1087,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neocache"
+version = "0.1.0"
+source = "git+https://github.com/shopify-playground/neocache#4232d3b86d6fe4302e4105dbf9026b8d258f4bad"
+dependencies = [
+ "ahash",
+ "crossbeam-utils",
+ "hashbrown 0.14.5",
+ "lock_api",
+ "once_cell",
+ "parking_lot_core",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1399,19 +1412,6 @@ name = "rustversion"
 version = "1.0.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
-
-[[package]]
-name = "s3dashmap"
-version = "0.1.0"
-source = "git+https://github.com/shopify-playground/s3dashmap#80074bfc3fb0575a34cd7cf19761522294ecc0be"
-dependencies = [
- "ahash",
- "crossbeam-utils",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
-]
 
 [[package]]
 name = "same-file"

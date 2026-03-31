@@ -1,10 +1,10 @@
 use crate::caches::{BenchConfig, BenchResults, KeyGenerator, total_benchmark_keys};
-use s3dashmap::S3DashMap;
+use neocache::NeoCache;
 use rand::{RngExt, SeedableRng};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// S3DashMap: concurrent HashMap with built-in S3-FIFO cache eviction.
+/// NeoCache: concurrent HashMap with built-in S3-FIFO cache eviction.
 /// Unlike the DashMap benchmark, no manual entry_count tracking or random
 /// eviction is required — S3-FIFO eviction runs automatically per-shard on
 /// every insert once the cache reaches capacity.
@@ -13,7 +13,7 @@ pub async fn run_bench(
     value_pool: Arc<Vec<Arc<String>>>,
     key_pool: Arc<Vec<String>>,
 ) -> BenchResults {
-    let cache: Arc<S3DashMap<String, Arc<String>>> = Arc::new(S3DashMap::new(cfg.cache_size));
+    let cache: Arc<NeoCache<String, Arc<String>>> = Arc::new(NeoCache::new(cfg.cache_size));
     let total_keys = total_benchmark_keys(&cfg);
 
     if !cfg.cold_start {

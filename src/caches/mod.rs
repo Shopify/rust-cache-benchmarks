@@ -17,7 +17,7 @@ pub mod clru_cache;
 pub mod lrumem;
 pub mod sieve;
 pub mod two_queue;
-pub mod s3dashmap;
+pub mod neocache;
 
 #[derive(Debug, Clone, Copy)]
 pub enum AccessPattern {

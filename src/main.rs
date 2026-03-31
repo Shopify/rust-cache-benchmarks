@@ -35,7 +35,7 @@ async fn dispatch(
         "lrumem"      => lrumem::run_bench(cfg, value_pool, key_pool).await,
         "sieve"       => sieve::run_bench(cfg, value_pool, key_pool).await,
         "two_queue"   => two_queue::run_bench(cfg, value_pool, key_pool).await,
-        "s3dashmap"   => s3dashmap::run_bench(cfg, value_pool, key_pool).await,
+        "neocache"    => neocache::run_bench(cfg, value_pool, key_pool).await,
         other => panic!("unknown cache: {}", other),
     }
 }
@@ -54,7 +54,7 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::H
     let all_caches: &[&'static str] = &[
         "moka", "minimoka", "quick_cache", "schnellru", "stretto",
         "lrucache", "tinyufo", "foyer_cache", "cached_lru", "clru_cache",
-        "lrumem", "sieve", "two_queue", "s3dashmap",
+        "lrumem", "sieve", "two_queue", "neocache",
     ];
 
     let active: Vec<&'static str> = all_caches.iter()
@@ -172,10 +172,10 @@ fn print_help() {
     println!("  All flags accept both space-separated and = forms: --zipf 1.2  --zipf=1.2\n");
     println!("AVAILABLE CACHES:");
     println!("  moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");
+    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
     println!("EXAMPLES:");
     println!("  cargo run --release                                    # run all caches");
-    println!("  cargo run --release -- -c moka,s3dashmap               # run a subset");
+    println!("  cargo run --release -- -c moka,neocache               # run a subset");
     println!("  cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("  cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("  cargo run --release -- --info                          # full reference\n");
@@ -637,11 +637,11 @@ fn print_info() {
 
     println!("  Available caches:");
     println!("    moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");
+    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
 
     println!("  Usage:");
     println!("    cargo run --release                                    # run all caches");
-    println!("    cargo run --release -- -c moka,s3dashmap               # run a subset");
+    println!("    cargo run --release -- -c moka,neocache               # run a subset");
     println!("    cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("    cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("    cargo run --release -- --info                          # print this reference\n");

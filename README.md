@@ -19,7 +19,7 @@ Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, a
 | [lru-mem](https://crates.io/crates/lru-mem) | Memory-bounded LRU |
 | [sieve-cache](https://crates.io/crates/sieve-cache) | SIEVE |
 | [caches](https://crates.io/crates/caches) | Two-Queue |
-| [s3dashmap](https://github.com/shopify-playground/s3dashmap) | S3-FIFO + DashMap |
+| [neocache](https://github.com/shopify-playground/neocache) | S3-FIFO + DashMap |
 
 ## Requirements
 
@@ -33,7 +33,7 @@ Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, a
 cargo run --release
 
 # Run a subset
-cargo run --release -- --caches moka,quick_cache,s3dashmap
+cargo run --release -- --caches moka,quick_cache,neocache
 
 # Override config parameters at runtime (no recompile needed)
 cargo run --release -- --size 10000 --zipf 0.9
@@ -62,12 +62,12 @@ zipf: top-20% got 84.9% of ops, 17.5% key coverage  OK
 
 cache          ops/sec  ±ci95      cv%    n    p50µs    p99µs   tailµs  p99cv%  wp99µs    hit%   ±hitci
 ---------------------------------------------------------------------------------------------------
-s3dashmap   28,255,455   1.5%    4.4%   18    0.12    1.67    1.54   7.8%    0.45   84.9%   ±0.020
+neocache    28,255,455   1.5%    4.4%   18    0.12    1.67    1.54   7.8%    0.45   84.9%   ±0.020
 tinyufo     21,022,997   1.6%    4.3%   17    0.17    2.42    2.25   9.1%    0.78   84.5%   ±0.020
 quick_cache 19,679,070   2.2%    5.9%   20    0.25    2.79    2.54  10.3%    1.12   84.9%   ±0.020
 ...
 
-throughput: s3dashmap (28,255,455 ops/s)  p99-latency: s3dashmap (1.67 µs)  consistency: s3dashmap (tail 1.54 µs)
+throughput: neocache (28,255,455 ops/s)  p99-latency: neocache (1.67 µs)  consistency: neocache (tail 1.54 µs)
 ```
 
 > Numbers above are illustrative — actual values depend on hardware and CPU count.
