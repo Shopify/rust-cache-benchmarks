@@ -2,6 +2,25 @@
 
 Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, and latency across 14 caching libraries under a realistic Zipfian workload.
 
+## Benchmark Output
+<img width="1315" height="555" alt="image" src="https://github.com/user-attachments/assets/d8554963-8711-447a-a8df-7dc96a29d8e3" />
+
+### Bachmark machine specs:
+
+ | Component | Details |
+ |---|---|
+ | **CPU** | Intel Xeon Platinum 8581C @ 2.10GHz |
+ | **Cores/Threads** | 4 cores / 8 threads (1 socket, SMT enabled) |
+ | **Architecture** | x86_64 |
+ | **Memory** | 62 GB (61 GB available) |
+ | **Swap** | None |
+ | **Disk** | 9.7 GB (3.3 GB free, 65% used) |
+ | **OS** | Debian 12 (Bookworm) |
+ | **Kernel** | 6.1.0-43-cloud-amd64 |
+ | **Machine Type** | n4-highmem-8 |
+
+
+
 ## Caches compared
 
 | Crate | Strategy |
@@ -50,27 +69,6 @@ cargo run --release -- --info
 > **Note:** `.cargo/config.toml` sets `-C target-cpu=native` so the binary is
 > optimised for the machine it is built on. Do not compare binaries built on
 > different machines.
-
-## Output
-
-```
-❯ cargo run --release
-    Finished `release` profile [optimized] target(s) in 0.11s
-     Running `target/release/cache-bench`
-cache_size=30000 tasks=16 keys=16x value=5KB r/w=80/20 n=30 warmup=1 pattern=Zipfian zipf=1.07 key_size=0 cold-start=no
-zipf: top-20% got 84.9% of ops, 17.5% key coverage  OK
-
-cache          ops/sec  ±ci95      cv%    n    p50µs    p99µs   tailµs  p99cv%  wp99µs    hit%   ±hitci
----------------------------------------------------------------------------------------------------
-neocache    28,255,455   1.5%    4.4%   18    0.12    1.67    1.54   7.8%    0.45   84.9%   ±0.020
-tinyufo     21,022,997   1.6%    4.3%   17    0.17    2.42    2.25   9.1%    0.78   84.5%   ±0.020
-quick_cache 19,679,070   2.2%    5.9%   20    0.25    2.79    2.54  10.3%    1.12   84.9%   ±0.020
-...
-
-throughput: neocache (28,255,455 ops/s)  p99-latency: neocache (1.67 µs)  consistency: neocache (tail 1.54 µs)
-```
-
-> Numbers above are illustrative — actual values depend on hardware and CPU count.
 
 ### Output column definitions
 
