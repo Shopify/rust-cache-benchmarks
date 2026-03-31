@@ -38,7 +38,7 @@ Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, a
 | [lru-mem](https://crates.io/crates/lru-mem) | Memory-bounded LRU |
 | [sieve-cache](https://crates.io/crates/sieve-cache) | SIEVE |
 | [caches](https://crates.io/crates/caches) | Two-Queue |
-| [s3dashmap](https://github.com/shopify-playground/s3dashmap) | S3-FIFO + DashMap |
+| [neocache](https://github.com/shopify-playground/neocache) | S3-FIFO + DashMap |
 
 ## Requirements
 
@@ -52,7 +52,7 @@ Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, a
 cargo run --release
 
 # Run a subset
-cargo run --release -- --caches moka,quick_cache,s3dashmap
+cargo run --release -- --caches moka,quick_cache,neocache
 
 # Override config parameters at runtime (no recompile needed)
 cargo run --release -- --size 10000 --zipf 0.9

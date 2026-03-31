@@ -1,10 +1,10 @@
-use crate::caches::{BenchConfig, BenchResults, KeyGenerator, total_benchmark_keys};
-use s3dashmap::S3DashMap;
+use crate::caches::{total_benchmark_keys, BenchConfig, BenchResults, KeyGenerator};
+use neocache::NeoCache;
 use rand::{RngExt, SeedableRng};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// S3DashMap: concurrent HashMap with built-in S3-FIFO cache eviction.
+/// NeoCache: concurrent HashMap with built-in S3-FIFO cache eviction.
 /// Unlike the DashMap benchmark, no manual entry_count tracking or random
 /// eviction is required — S3-FIFO eviction runs automatically per-shard on
 /// every insert once the cache reaches capacity.
@@ -13,7 +13,7 @@ pub async fn run_bench(
     value_pool: Arc<Vec<Arc<String>>>,
     key_pool: Arc<Vec<String>>,
 ) -> BenchResults {
-    let cache: Arc<S3DashMap<String, Arc<String>>> = Arc::new(S3DashMap::new(cfg.cache_size));
+    let cache: Arc<NeoCache<String, Arc<String>>> = Arc::new(NeoCache::new(cfg.cache_size));
     let total_keys = total_benchmark_keys(&cfg);
 
     if !cfg.cold_start {
@@ -27,7 +27,11 @@ pub async fn run_bench(
         // No eviction trim needed: S3-FIFO enforces cache_capacity automatically.
     }
 
-    let key_gen = Arc::new(KeyGenerator::new(cfg.access_pattern, total_keys, cfg.zipf_exponent));
+    let key_gen = Arc::new(KeyGenerator::new(
+        cfg.access_pattern,
+        total_keys,
+        cfg.zipf_exponent,
+    ));
     let barrier = Arc::new(std::sync::Barrier::new(cfg.num_tasks));
 
     let tasks: Vec<_> = (0..cfg.num_tasks)
@@ -42,8 +46,10 @@ pub async fn run_bench(
             let barrier = barrier.clone();
 
             tokio::task::spawn_blocking(move || {
-                let mut local_latencies = Vec::with_capacity(cfg.num_keys_per_task / cfg.latency_sample_every + 64);
-                let mut local_write_latencies = Vec::with_capacity(cfg.num_keys_per_task / cfg.latency_sample_every / 5 + 64);
+                let mut local_latencies =
+                    Vec::with_capacity(cfg.num_keys_per_task / cfg.latency_sample_every + 64);
+                let mut local_write_latencies =
+                    Vec::with_capacity(cfg.num_keys_per_task / cfg.latency_sample_every / 5 + 64);
                 let mut local_reads = 0usize;
                 let mut local_hits = 0usize;
                 let mut fresh_write_count = 0usize;
@@ -61,15 +67,23 @@ pub async fn run_bench(
 
                     if is_read {
                         local_reads += 1;
-                        let op_start = if should_measure { Some(Instant::now()) } else { None };
+                        let op_start = if should_measure {
+                            Some(Instant::now())
+                        } else {
+                            None
+                        };
                         let hit = my_cache.get(k);
                         if let Some(t) = op_start {
                             local_latencies.push(t.elapsed().as_nanos() as u64);
                         }
                         if let Some(value) = hit {
                             local_hits += 1;
-                            let checksum: u32 = value.as_bytes().iter()
-                                .step_by(256).map(|&b| b as u32).sum();
+                            let checksum: u32 = value
+                                .as_bytes()
+                                .iter()
+                                .step_by(256)
+                                .map(|&b| b as u32)
+                                .sum();
                             std::hint::black_box(checksum);
                         }
                     } else {
@@ -84,7 +98,11 @@ pub async fn run_bench(
                         };
                         let k_write = &key_pool[write_key_idx];
                         let value = value_pool[write_key_idx % value_pool.len()].clone();
-                        let op_start = if should_measure { Some(Instant::now()) } else { None };
+                        let op_start = if should_measure {
+                            Some(Instant::now())
+                        } else {
+                            None
+                        };
                         my_cache.insert(k_write.clone(), value);
                         if let Some(t) = op_start {
                             let ns = t.elapsed().as_nanos() as u64;
@@ -94,7 +112,13 @@ pub async fn run_bench(
                     }
                 }
 
-                (local_latencies, local_write_latencies, local_reads, local_hits, task_start.elapsed())
+                (
+                    local_latencies,
+                    local_write_latencies,
+                    local_reads,
+                    local_hits,
+                    task_start.elapsed(),
+                )
             })
         })
         .collect();
@@ -115,10 +139,18 @@ pub async fn run_bench(
 
     let total_ops = cfg.num_tasks * cfg.num_keys_per_task;
     let throughput = total_ops as f64 / max_duration.as_secs_f64();
-    let hit_rate = if total_reads > 0 { total_hits as f64 / total_reads as f64 } else { 0.0 };
+    let hit_rate = if total_reads > 0 {
+        total_hits as f64 / total_reads as f64
+    } else {
+        0.0
+    };
 
     BenchResults {
-        throughput, hit_rate, total_ops, total_reads, total_hits,
+        throughput,
+        hit_rate,
+        total_ops,
+        total_reads,
+        total_hits,
         latencies_ns: all_latencies,
         write_latencies_ns: all_write_latencies,
     }

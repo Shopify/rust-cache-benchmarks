@@ -1,16 +1,16 @@
-use std::sync::Arc;
+use rand::{seq::SliceRandom, SeedableRng};
 use std::collections::HashMap;
-use rand::{SeedableRng, seq::SliceRandom};
+use std::sync::Arc;
 
 use crate::caches::*;
 
 // Raw ANSI sequences — no crate dependency.
-const DIM:    &str = "\x1b[2m";
-const RESET:  &str = "\x1b[0m";
-const BOLD:   &str = "\x1b[1m";
-const GREEN:  &str = "\x1b[32m";
+const DIM: &str = "\x1b[2m";
+const RESET: &str = "\x1b[0m";
+const BOLD: &str = "\x1b[1m";
+const GREEN: &str = "\x1b[32m";
 const YELLOW: &str = "\x1b[33m";
-const CYAN:   &str = "\x1b[36m";
+const CYAN: &str = "\x1b[36m";
 
 mod caches;
 
@@ -22,29 +22,32 @@ async fn dispatch(
     key_pool: Arc<Vec<String>>,
 ) -> BenchResults {
     match name {
-        "moka"        => moka::run_bench(cfg, value_pool, key_pool).await,
-        "minimoka"    => minimoka::run_bench(cfg, value_pool, key_pool).await,
+        "moka" => moka::run_bench(cfg, value_pool, key_pool).await,
+        "minimoka" => minimoka::run_bench(cfg, value_pool, key_pool).await,
         "quick_cache" => quick_cache::run_bench(cfg, value_pool, key_pool).await,
-        "schnellru"   => schnellru::run_bench(cfg, value_pool, key_pool).await,
-        "stretto"     => stretto::run_bench(cfg, value_pool, key_pool).await,
-        "lrucache"    => lrucache::run_bench(cfg, value_pool, key_pool).await,
-        "tinyufo"     => tinyufo::run_bench(cfg, value_pool, key_pool).await,
+        "schnellru" => schnellru::run_bench(cfg, value_pool, key_pool).await,
+        "stretto" => stretto::run_bench(cfg, value_pool, key_pool).await,
+        "lrucache" => lrucache::run_bench(cfg, value_pool, key_pool).await,
+        "tinyufo" => tinyufo::run_bench(cfg, value_pool, key_pool).await,
         "foyer_cache" => foyer_cache::run_bench(cfg, value_pool, key_pool).await,
-        "cached_lru"  => cached_lru::run_bench(cfg, value_pool, key_pool).await,
-        "clru_cache"  => clru_cache::run_bench(cfg, value_pool, key_pool).await,
-        "lrumem"      => lrumem::run_bench(cfg, value_pool, key_pool).await,
-        "sieve"       => sieve::run_bench(cfg, value_pool, key_pool).await,
-        "two_queue"   => two_queue::run_bench(cfg, value_pool, key_pool).await,
-        "s3dashmap"   => s3dashmap::run_bench(cfg, value_pool, key_pool).await,
+        "cached_lru" => cached_lru::run_bench(cfg, value_pool, key_pool).await,
+        "clru_cache" => clru_cache::run_bench(cfg, value_pool, key_pool).await,
+        "lrumem" => lrumem::run_bench(cfg, value_pool, key_pool).await,
+        "sieve" => sieve::run_bench(cfg, value_pool, key_pool).await,
+        "two_queue" => two_queue::run_bench(cfg, value_pool, key_pool).await,
+        "neocache" => neocache::run_bench(cfg, value_pool, key_pool).await,
         other => panic!("unknown cache: {}", other),
     }
 }
 
-async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::HashSet<String>) -> HashMap<&'static str, Vec<BenchResults>> {
+async fn run_benchmark_suite(
+    cfg: Arc<BenchConfig>,
+    filter: &std::collections::HashSet<String>,
+) -> HashMap<&'static str, Vec<BenchResults>> {
     let total_keys = total_benchmark_keys(&cfg);
 
     // Spinner for progress indicators — cycles through braille dots on each update.
-    let spinners = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
+    let spinners = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let mut spin_idx: usize = 0;
 
     // Pre-allocate value pool once for all benchmarks
@@ -52,12 +55,24 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::H
     let key_pool = generate_key_pool(total_keys * 2, cfg.key_size);
 
     let all_caches: &[&'static str] = &[
-        "moka", "minimoka", "quick_cache", "schnellru", "stretto",
-        "lrucache", "tinyufo", "foyer_cache", "cached_lru", "clru_cache",
-        "lrumem", "sieve", "two_queue", "s3dashmap",
+        "moka",
+        "minimoka",
+        "quick_cache",
+        "schnellru",
+        "stretto",
+        "lrucache",
+        "tinyufo",
+        "foyer_cache",
+        "cached_lru",
+        "clru_cache",
+        "lrumem",
+        "sieve",
+        "two_queue",
+        "neocache",
     ];
 
-    let active: Vec<&'static str> = all_caches.iter()
+    let active: Vec<&'static str> = all_caches
+        .iter()
         .copied()
         .filter(|name| filter.is_empty() || filter.contains(*name))
         .collect();
@@ -76,18 +91,37 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::H
     const MIN_OPS: usize = 500_000;
     const MAX_OPS: usize = 2_000_000;
 
-    let cal_cfg = Arc::new(BenchConfig { num_keys_per_task: CAL_OPS, ..(*cfg).clone() });
+    let cal_cfg = Arc::new(BenchConfig {
+        num_keys_per_task: CAL_OPS,
+        ..(*cfg).clone()
+    });
     let mut per_cache_cfg: HashMap<&'static str, Arc<BenchConfig>> = HashMap::new();
 
     let total_active = active.len();
     for (cal_idx, &name) in active.iter().enumerate() {
-        let sp = spinners[spin_idx % 10]; spin_idx += 1;
-        print!("{:<65}\r", format!("  {} {DIM}calibrating{RESET} [{}/{}] {}...", sp, cal_idx + 1, total_active, name));
+        let sp = spinners[spin_idx % 10];
+        spin_idx += 1;
+        print!(
+            "{:<65}\r",
+            format!(
+                "  {} {DIM}calibrating{RESET} [{}/{}] {}...",
+                sp,
+                cal_idx + 1,
+                total_active,
+                name
+            )
+        );
         let _ = std::io::Write::flush(&mut std::io::stdout());
         let result = dispatch(name, cal_cfg.clone(), value_pool.clone(), key_pool.clone()).await;
         let target_ops = ((TARGET_SECS * result.throughput / cfg.num_tasks as f64) as usize)
             .clamp(MIN_OPS, MAX_OPS);
-        per_cache_cfg.insert(name, Arc::new(BenchConfig { num_keys_per_task: target_ops, ..(*cfg).clone() }));
+        per_cache_cfg.insert(
+            name,
+            Arc::new(BenchConfig {
+                num_keys_per_task: target_ops,
+                ..(*cfg).clone()
+            }),
+        );
     }
     print!("{:<50}\r", "");
     let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -96,10 +130,26 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::H
     for &name in &active {
         let cache_cfg = per_cache_cfg[name].clone();
         for i in 0..cfg.warmup_iterations {
-            let sp = spinners[spin_idx % 10]; spin_idx += 1;
-            print!("{:<65}\r", format!("  {} {YELLOW}warmup{RESET} {}/{} {}...", sp, i + 1, cfg.warmup_iterations, name));
+            let sp = spinners[spin_idx % 10];
+            spin_idx += 1;
+            print!(
+                "{:<65}\r",
+                format!(
+                    "  {} {YELLOW}warmup{RESET} {}/{} {}...",
+                    sp,
+                    i + 1,
+                    cfg.warmup_iterations,
+                    name
+                )
+            );
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            dispatch(name, cache_cfg.clone(), value_pool.clone(), key_pool.clone()).await;
+            dispatch(
+                name,
+                cache_cfg.clone(),
+                value_pool.clone(),
+                key_pool.clone(),
+            )
+            .await;
         }
     }
 
@@ -117,19 +167,33 @@ async fn run_benchmark_suite(cfg: Arc<BenchConfig>, filter: &std::collections::H
     let mut rng = rand::rngs::StdRng::seed_from_u64(cfg.rng_seed);
 
     for _ in 0..cfg.num_iterations {
-        if remaining.is_empty() { break; }
+        if remaining.is_empty() {
+            break;
+        }
         remaining.shuffle(&mut rng);
         for &name in &remaining {
             let n = all_results[name].len() + 1;
-            let sp = spinners[spin_idx % 10]; spin_idx += 1;
-            print!("{:<65}\r", format!("  {} {CYAN}{BOLD}run{RESET} {} {}...", sp, n, name));
+            let sp = spinners[spin_idx % 10];
+            spin_idx += 1;
+            print!(
+                "{:<65}\r",
+                format!("  {} {CYAN}{BOLD}run{RESET} {} {}...", sp, n, name)
+            );
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            let result = dispatch(name, per_cache_cfg[name].clone(), value_pool.clone(), key_pool.clone()).await;
+            let result = dispatch(
+                name,
+                per_cache_cfg[name].clone(),
+                value_pool.clone(),
+                key_pool.clone(),
+            )
+            .await;
             all_results.get_mut(name).unwrap().push(result);
         }
         remaining.retain(|&name| {
             let results = &all_results[name];
-            if results.len() < N_MIN { return true; }
+            if results.len() < N_MIN {
+                return true;
+            }
             let stats = AggregatedStats::from_results(results);
             stats.throughput_ci95_pct >= CI_STOP_PCT
         });
@@ -154,7 +218,9 @@ fn print_help() {
     println!("  --size N            cache_size (default: 30000)");
     println!("  --keys N            num_distinct_keys (default: 480000, i.e. 16× cache_size)");
     println!("  --tasks N           num_tasks (default: available_parallelism)");
-    println!("  --iters N           num_iterations max (default: 30; adaptive stopping may run fewer)");
+    println!(
+        "  --iters N           num_iterations max (default: 30; adaptive stopping may run fewer)"
+    );
     println!("  --warmup N          warmup_iterations (default: 1)");
     println!("  --ratio F           read_write_ratio 0.0–1.0 (default: 0.80)");
     println!("  --value-size N      value size in bytes (default: 5120)");
@@ -172,10 +238,10 @@ fn print_help() {
     println!("  All flags accept both space-separated and = forms: --zipf 1.2  --zipf=1.2\n");
     println!("AVAILABLE CACHES:");
     println!("  moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");
+    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
     println!("EXAMPLES:");
     println!("  cargo run --release                                    # run all caches");
-    println!("  cargo run --release -- -c moka,s3dashmap               # run a subset");
+    println!("  cargo run --release -- -c moka,neocache               # run a subset");
     println!("  cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("  cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("  cargo run --release -- --info                          # full reference\n");
@@ -188,25 +254,27 @@ fn parse_args() -> (BenchConfig, std::collections::HashSet<String>) {
     let mut filter = std::collections::HashSet::new();
 
     // Defaults
-    let mut cache_size          = 30_000usize;
-    let mut num_tasks           = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-    let mut num_distinct_keys   = 480_000usize;
-    let mut num_iterations      = 30usize;
-    let mut warmup_iterations   = 1usize;
-    let mut read_write_ratio    = 0.8f64;
+    let mut cache_size = 30_000usize;
+    let mut num_tasks = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let mut num_distinct_keys = 480_000usize;
+    let mut num_iterations = 30usize;
+    let mut warmup_iterations = 1usize;
+    let mut read_write_ratio = 0.8f64;
     let mut write_new_key_fraction = 0.0f64;
-    let mut value_size          = 5 * 1024usize;
-    let mut value_pool_size     = 10_000usize;
-    let mut zipf_exponent       = 1.07f64;
-    let mut key_size            = 0usize;
-    let mut cold_start          = false;
-    let mut access_pattern      = AccessPattern::Zipfian;
-    let mut rng_seed            = 42u64;
+    let mut value_size = 5 * 1024usize;
+    let mut value_pool_size = 10_000usize;
+    let mut zipf_exponent = 1.07f64;
+    let mut key_size = 0usize;
+    let mut cold_start = false;
+    let mut access_pattern = AccessPattern::Zipfian;
+    let mut rng_seed = 42u64;
     let mut latency_sample_every = 10usize;
 
     // Helper: split a "--flag=value" into ("--flag", "value")
     fn split_eq(s: &str) -> Option<(&str, &str)> {
-        s.find('=').map(|i| (&s[..i], &s[i+1..]))
+        s.find('=').map(|i| (&s[..i], &s[i + 1..]))
     }
 
     let mut i = 1usize;
@@ -219,58 +287,109 @@ fn parse_args() -> (BenchConfig, std::collections::HashSet<String>) {
         };
 
         // Grab the next positional token as value, unless an inline value was given.
-        let next = || -> Option<&str> {
-            inline_val.or_else(|| args.get(i + 1).map(String::as_str))
-        };
+        let next =
+            || -> Option<&str> { inline_val.or_else(|| args.get(i + 1).map(String::as_str)) };
         let mut consumed_next = false;
-        macro_rules! take_str { () => {{ let v = next(); if inline_val.is_none() { consumed_next = true; } v }} }
-        macro_rules! take_usize { ($default:expr) => { take_str!().and_then(|v| v.parse().ok()).unwrap_or($default) } }
-        macro_rules! take_f64   { ($default:expr) => { take_str!().and_then(|v| v.parse().ok()).unwrap_or($default) } }
-        macro_rules! take_u64   { ($default:expr) => { take_str!().and_then(|v| v.parse().ok()).unwrap_or($default) } }
+        macro_rules! take_str {
+            () => {{
+                let v = next();
+                if inline_val.is_none() {
+                    consumed_next = true;
+                }
+                v
+            }};
+        }
+        macro_rules! take_usize {
+            ($default:expr) => {
+                take_str!().and_then(|v| v.parse().ok()).unwrap_or($default)
+            };
+        }
+        macro_rules! take_f64 {
+            ($default:expr) => {
+                take_str!().and_then(|v| v.parse().ok()).unwrap_or($default)
+            };
+        }
+        macro_rules! take_u64 {
+            ($default:expr) => {
+                take_str!().and_then(|v| v.parse().ok()).unwrap_or($default)
+            };
+        }
 
         match flag {
             "--caches" | "-c" => {
                 if let Some(list) = take_str!() {
                     for name in list.split(',') {
                         let name = name.trim().to_string();
-                        if !name.is_empty() { filter.insert(name); }
+                        if !name.is_empty() {
+                            filter.insert(name);
+                        }
                     }
                 }
             }
-            "--size"          => { cache_size        = take_usize!(cache_size);        }
-            "--tasks"         => { num_tasks         = take_usize!(num_tasks);         }
-            "--keys"          => { num_distinct_keys = take_usize!(num_distinct_keys); }
-            "--iters"         => { num_iterations    = take_usize!(num_iterations);    }
-            "--warmup"        => { warmup_iterations = take_usize!(warmup_iterations); }
-            "--ratio"         => { read_write_ratio  = take_f64!(read_write_ratio);    }
-            "--write-new"     => { write_new_key_fraction = take_f64!(write_new_key_fraction); }
-            "--value-size"    => { value_size        = take_usize!(value_size);        }
-            "--pool-size"     => { value_pool_size   = take_usize!(value_pool_size);   }
-            "--zipf"          => { zipf_exponent     = take_f64!(zipf_exponent);       }
-            "--key-size"      => { key_size          = take_usize!(key_size);          }
-            "--cold-start"    => { cold_start        = true;                           }
-            "--seed"          => { rng_seed          = take_u64!(rng_seed);            }
-            "--sample-every"  => { latency_sample_every = take_usize!(latency_sample_every); }
+            "--size" => {
+                cache_size = take_usize!(cache_size);
+            }
+            "--tasks" => {
+                num_tasks = take_usize!(num_tasks);
+            }
+            "--keys" => {
+                num_distinct_keys = take_usize!(num_distinct_keys);
+            }
+            "--iters" => {
+                num_iterations = take_usize!(num_iterations);
+            }
+            "--warmup" => {
+                warmup_iterations = take_usize!(warmup_iterations);
+            }
+            "--ratio" => {
+                read_write_ratio = take_f64!(read_write_ratio);
+            }
+            "--write-new" => {
+                write_new_key_fraction = take_f64!(write_new_key_fraction);
+            }
+            "--value-size" => {
+                value_size = take_usize!(value_size);
+            }
+            "--pool-size" => {
+                value_pool_size = take_usize!(value_pool_size);
+            }
+            "--zipf" => {
+                zipf_exponent = take_f64!(zipf_exponent);
+            }
+            "--key-size" => {
+                key_size = take_usize!(key_size);
+            }
+            "--cold-start" => {
+                cold_start = true;
+            }
+            "--seed" => {
+                rng_seed = take_u64!(rng_seed);
+            }
+            "--sample-every" => {
+                latency_sample_every = take_usize!(latency_sample_every);
+            }
             "--pattern" => {
                 if let Some(v) = take_str!() {
                     access_pattern = match v.to_lowercase().as_str() {
                         "sequential" => AccessPattern::Sequential,
-                        "uniform"    => AccessPattern::Uniform,
-                        _            => AccessPattern::Zipfian,
+                        "uniform" => AccessPattern::Uniform,
+                        _ => AccessPattern::Zipfian,
                     };
                 }
             }
             _ => {}
         }
 
-        if consumed_next { i += 1; }
+        if consumed_next {
+            i += 1;
+        }
         i += 1;
     }
 
     let config = BenchConfig {
         cache_size,
         num_tasks,
-        num_keys_per_task: 2_000_000,   // calibrated per cache; not overridable from CLI
+        num_keys_per_task: 2_000_000, // calibrated per cache; not overridable from CLI
         num_distinct_keys,
         read_write_ratio,
         write_new_key_fraction,
@@ -637,16 +756,15 @@ fn print_info() {
 
     println!("  Available caches:");
     println!("    moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, s3dashmap\n");
+    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
 
     println!("  Usage:");
     println!("    cargo run --release                                    # run all caches");
-    println!("    cargo run --release -- -c moka,s3dashmap               # run a subset");
+    println!("    cargo run --release -- -c moka,neocache               # run a subset");
     println!("    cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("    cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("    cargo run --release -- --info                          # print this reference\n");
 }
-
 
 /// Format a u64 with comma thousands-separators for human readability.
 /// `26281650` → `"26,281,650"`
@@ -654,7 +772,9 @@ fn fmt_n(n: u64) -> String {
     let s = n.to_string();
     let mut result = String::with_capacity(s.len() + s.len() / 3);
     for (i, ch) in s.chars().rev().enumerate() {
-        if i > 0 && i % 3 == 0 { result.push(','); }
+        if i > 0 && i % 3 == 0 {
+            result.push(',');
+        }
         result.push(ch);
     }
     result.chars().rev().collect()
@@ -700,10 +820,17 @@ async fn main() {
     let total_keys = total_benchmark_keys(&cfg);
     let access_counts = collect_access_distribution(&cfg);
     let (top_20_pct, key_coverage) = verify_access_distribution(&access_counts, total_keys);
-    let zipf_ok = top_20_pct >= 70.0 && top_20_pct <= 99.0 && key_coverage < 100.0;
-    println!("zipf: top-20% got {:.1}% of ops, {:.1}% key coverage  {}",
-             top_20_pct, key_coverage,
-             if zipf_ok { "OK" } else { "WARN: unexpected distribution" });
+    let zipf_ok = (70.0..=99.0).contains(&top_20_pct) && key_coverage < 100.0;
+    println!(
+        "zipf: top-20% got {:.1}% of ops, {:.1}% key coverage  {}",
+        top_20_pct,
+        key_coverage,
+        if zipf_ok {
+            "OK"
+        } else {
+            "WARN: unexpected distribution"
+        }
+    );
 
     let bench_start = std::time::Instant::now();
     let all_results = run_benchmark_suite(cfg.clone(), &filter).await;
@@ -715,17 +842,34 @@ async fn main() {
         .collect();
 
     // Sort by median throughput (descending)
-    stats_map.sort_by(|a, b| b.1.throughput_median.partial_cmp(&a.1.throughput_median).unwrap());
+    stats_map.sort_by(|a, b| {
+        b.1.throughput_median
+            .partial_cmp(&a.1.throughput_median)
+            .unwrap()
+    });
 
     // Print combined results table
-    println!("\n{BOLD}{:<12} {:>11} {:>6} {:>7} {:>4} {:>7} {:>7} {:>6} {:>7} {:>7} {:>7} {:>7}{RESET}",
-             "cache", "ops/sec", "±ci95", "cv%", "n", "p50µs", "p99µs", "tailµs", "p99cv%", "wp99µs", "hit%", "±hitci");
+    println!(
+        "\n{BOLD}{:<12} {:>11} {:>6} {:>7} {:>4} {:>7} {:>7} {:>6} {:>7} {:>7} {:>7} {:>7}{RESET}",
+        "cache",
+        "ops/sec",
+        "±ci95",
+        "cv%",
+        "n",
+        "p50µs",
+        "p99µs",
+        "tailµs",
+        "p99cv%",
+        "wp99µs",
+        "hit%",
+        "±hitci"
+    );
     println!("{}", "─".repeat(99));
 
     for (name, stats) in &stats_map {
-        let p50_us  = stats.latency_p50_median / 1000.0;
-        let p99_us  = stats.latency_p99_median / 1000.0;
-        let tail    = p99_us - p50_us;
+        let p50_us = stats.latency_p50_median / 1000.0;
+        let p99_us = stats.latency_p99_median / 1000.0;
+        let tail = p99_us - p50_us;
         let wp99_us = stats.write_p99_median / 1000.0;
         // Flag throughput cv% > 10 with '!' to make noisy runs obvious at a glance.
         let cv_str = if stats.throughput_cv > 10.0 {
@@ -737,7 +881,11 @@ async fn main() {
         // Three decimal places avoids the misleading "±0.00" display when CI is very tight but nonzero.
         let hitci_str = format!("±{:.3}", stats.hit_rate_ci95_pp);
         // wp99µs: show "--" when no write samples exist (pure read-only run or write_new disabled)
-        let wp99_str = if wp99_us > 0.0 { format!("{:.2}", wp99_us) } else { "--".to_string() };
+        let wp99_str = if wp99_us > 0.0 {
+            format!("{:.2}", wp99_us)
+        } else {
+            "--".to_string()
+        };
         let ops_str = fmt_n(stats.throughput_median.round() as u64);
         println!("{:<12} {:>11} {:>5.1}% {:>7} {:>4} {:>7.2} {:>7.2} {:>6.2} {:>6.1}% {:>7} {:>6.1}% {:>7}",
                  name,
@@ -761,10 +909,16 @@ async fn main() {
 
     // Overall winners
     let (best_throughput, best_throughput_stats) = &stats_map[0];
-    let best_latency = stats_map.iter()
-        .min_by(|a, b| a.1.latency_p99_median.partial_cmp(&b.1.latency_p99_median).unwrap())
+    let best_latency = stats_map
+        .iter()
+        .min_by(|a, b| {
+            a.1.latency_p99_median
+                .partial_cmp(&b.1.latency_p99_median)
+                .unwrap()
+        })
         .unwrap();
-    let best_consistency = stats_map.iter()
+    let best_consistency = stats_map
+        .iter()
         .min_by(|a, b| {
             let a_amp = a.1.latency_p99_median - a.1.latency_p50_median;
             let b_amp = b.1.latency_p99_median - b.1.latency_p50_median;
@@ -774,14 +928,26 @@ async fn main() {
 
     let best_tp_str = fmt_n(best_throughput_stats.throughput_median.round() as u64);
     let best_p99_us = best_latency.1.latency_p99_median / 1000.0;
-    let best_tail_us = (best_consistency.1.latency_p99_median - best_consistency.1.latency_p50_median) / 1000.0;
+    let best_tail_us =
+        (best_consistency.1.latency_p99_median - best_consistency.1.latency_p50_median) / 1000.0;
     // Highlight winner names in bold green when comparing multiple caches.
     let multi = stats_map.len() > 1;
     let w = |s: &str| -> String {
-        if multi { format!("{BOLD}{GREEN}{s}{RESET}") } else { s.to_string() }
+        if multi {
+            format!("{BOLD}{GREEN}{s}{RESET}")
+        } else {
+            s.to_string()
+        }
     };
-    println!("\nthroughput: {} ({} ops/s)  p99-latency: {} ({:.2} µs)  consistency: {} (tail {:.2} µs)",
-             w(best_throughput), best_tp_str, w(best_latency.0), best_p99_us, w(best_consistency.0), best_tail_us);
+    println!(
+        "\nthroughput: {} ({} ops/s)  p99-latency: {} ({:.2} µs)  consistency: {} (tail {:.2} µs)",
+        w(best_throughput),
+        best_tp_str,
+        w(best_latency.0),
+        best_p99_us,
+        w(best_consistency.0),
+        best_tail_us
+    );
 
     let elapsed = bench_start.elapsed();
     println!("total time: {:.1}s", elapsed.as_secs_f64());
