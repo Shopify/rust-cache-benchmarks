@@ -53,22 +53,8 @@ cargo run --release -- --info
 
 ## Output
 
-```
-❯ cargo run --release
-    Finished `release` profile [optimized] target(s) in 0.11s
-     Running `target/release/cache-bench`
-cache_size=30000 tasks=16 keys=16x value=5KB r/w=80/20 n=30 warmup=1 pattern=Zipfian zipf=1.07 key_size=0 cold-start=no
-zipf: top-20% got 84.9% of ops, 17.5% key coverage  OK
+<img width="964" height="465" alt="image" src="https://github.com/user-attachments/assets/bf0fd4a5-5773-48a9-80c5-f77fcba19752" />
 
-cache          ops/sec  ±ci95      cv%    n    p50µs    p99µs   tailµs  p99cv%  wp99µs    hit%   ±hitci
----------------------------------------------------------------------------------------------------
-s3dashmap   28,255,455   1.5%    4.4%   18    0.12    1.67    1.54   7.8%    0.45   84.9%   ±0.020
-tinyufo     21,022,997   1.6%    4.3%   17    0.17    2.42    2.25   9.1%    0.78   84.5%   ±0.020
-quick_cache 19,679,070   2.2%    5.9%   20    0.25    2.79    2.54  10.3%    1.12   84.9%   ±0.020
-...
-
-throughput: s3dashmap (28,255,455 ops/s)  p99-latency: s3dashmap (1.67 µs)  consistency: s3dashmap (tail 1.54 µs)
-```
 
 > Numbers above are illustrative — actual values depend on hardware and CPU count.
 
