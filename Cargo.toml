@@ -5,7 +5,7 @@ edition = "2021"
 description = "Concurrent in-memory cache benchmarks for Rust"
 license = "MIT"
 repository = "https://github.com/shopify-playground/rust-cache-benchmarks"
-authors = ["sam-obeid <sam.obeid@shopify.com>"]
+authors = ["Shopify Engineering <careers@shopify.com>"]
 
 [dependencies]
 schnellru = "0.2.4"
