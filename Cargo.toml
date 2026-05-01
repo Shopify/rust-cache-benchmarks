@@ -1,0 +1,45 @@
+[package]
+name = "cache-bench"
+version = "0.1.0"
+edition = "2021"
+description = "Concurrent in-memory cache benchmarks for Rust"
+license = "MIT"
+repository = "https://github.com/Shopify/rust-cache-benchmarks"
+homepage = "https://github.com/Shopify/rust-cache-benchmarks"
+authors = ["Shopify Inc."]
+
+[dependencies]
+schnellru = "0.2.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+moka = { version = "0.12.15", features = ["sync"] }
+rand = "0.10.0"
+quick_cache = "0.6.21"
+# rustc-hash replaces unmaintained fxhash (RUSTSEC-2025-0057). Drop-in compatible
+# via `rustc_hash::FxBuildHasher`; both are `BuildHasherDefault<FxHasher>`-shaped.
+rustc-hash = "2"
+stretto = { version = "0.8.4", features = ["full"] }
+lru = "0.16.3"
+TinyUFO = "0.8.0"
+mini-moka = "0.10.3"
+foyer = "0.22.3"
+cached = { version = "0.59.0", features = ["async"] }
+clru = "0.6.3"
+lru-mem = "0.3.0"
+sieve-cache = "1.1.6"
+caches = "0.3.0"
+# Pinned to a commit SHA so `cargo update` cannot silently roll the
+# benchmark forward to a future neocache release with different
+# performance characteristics. Bump deliberately when re-baselining.
+neocache = { git = "https://github.com/Shopify/neocache", rev = "3c87b8fde4fab6eb3e9285c05df5ab8ae0cf498c" }
+rand_distr = "0.6"
+parking_lot = "0.12"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.bench]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
