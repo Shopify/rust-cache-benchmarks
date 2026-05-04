@@ -33,7 +33,8 @@ Thanks for your interest in contributing! `rust-cache-benchmarks` is a benchmark
 
 ## Local checks
 
-CI runs against Rust `1.94`. All of these must pass:
+CI runs against Rust `1.94` (the project's MSRV — see `rust-toolchain.toml`
+and `Cargo.toml`'s `rust-version`). All of these must pass:
 
 ```sh
 cargo fmt --check
@@ -41,6 +42,12 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --locked
 cargo build --release --locked
 cargo test --locked
+
+# Supply-chain audit. CI runs this with `--deny warnings`, so any *new*
+# unmaintained or unsoundness advisory will fail the pipeline. Currently
+# accepted advisories are listed in .cargo/audit.toml with rationale.
+# `cargo install --locked cargo-audit` if you don't have it locally.
+cargo audit --deny warnings
 ```
 
 ## Running benchmarks
