@@ -46,17 +46,7 @@ like-for-like before drawing conclusions.
 | [lru-mem](https://crates.io/crates/lru-mem) | Memory-bounded LRU | single `Mutex` (this harness) - see footnote ‡ |
 | [sieve-cache](https://crates.io/crates/sieve-cache) | SIEVE | sharded (`ShardedSieveCache`) |
 | [caches](https://crates.io/crates/caches) | Two-Queue | single `Mutex` (this harness) — see footnote § |
-
-> **Note on `neocache`.** Earlier internal revisions of this harness also
-> benchmarked Shopify's in-house `neocache` crate (S3-FIFO + DashMap, built-in
-> sharding). It is intentionally absent from the public release: `neocache`
-> lives in a private repository, and even an `optional = true` git
-> dependency forces `cargo` to record the source in `Cargo.lock` and fetch
-> it on every build, which fails for any clone without Shopify git
-> credentials (including public CI runners). Reintroducing it requires a
-> private overlay branch that adds the dependency, the
-> `src/caches/neocache.rs` module, and matching entries in `ALL_CACHES` and
-> `dispatch` in `src/main.rs`.
+| [neocache](https://github.com/Shopify/neocache) | S3-FIFO + DashMap | sharded (built-in) |
 
 ### Per-cache configuration deviations
 
@@ -107,7 +97,7 @@ before/after diff.
 cargo run --release
 
 # Run a subset
-cargo run --release -- --caches moka,quick_cache,sieve
+cargo run --release -- --caches moka,quick_cache,neocache
 
 # Override config parameters at runtime (no recompile needed)
 cargo run --release -- --size 10000 --zipf 0.9

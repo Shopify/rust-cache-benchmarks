@@ -11,12 +11,7 @@ pub mod lrucache;
 pub mod lrumem;
 pub mod minimoka;
 pub mod moka;
-// `neocache` is intentionally not benchmarked from this public repo:
-// the upstream crate lives in a private Shopify repo and so cannot be
-// cloned by external users or CI runners. See the comment in
-// `Cargo.toml` and the README. To benchmark `neocache` internally,
-// keep the dependency, this `pub mod`, and the corresponding entry in
-// `ALL_CACHES`/`dispatch` in a private overlay branch.
+pub mod neocache;
 pub mod quick_cache;
 pub mod schnellru;
 pub mod sieve;

@@ -38,16 +38,12 @@ clru = "0.6.3"
 lru-mem = "0.3.0"
 sieve-cache = "1.1.6"
 caches = "0.3.0"
+# Pinned to a commit SHA so `cargo update` cannot silently roll the
+# benchmark forward to a future neocache release with different
+# performance characteristics. Bump deliberately when re-baselining.
+neocache = { git = "https://github.com/Shopify/neocache", rev = "3c87b8fde4fab6eb3e9285c05df5ab8ae0cf498c" }
 rand_distr = "0.6"
 parking_lot = "0.12"
-
-# `neocache` is intentionally not a dependency of this public repository.
-# The upstream crate lives in a private Shopify repo, so any reference to
-# it (even an `optional = true` git dependency) is recorded in `Cargo.lock`
-# and forces `cargo` to fetch the source on every build — which fails with
-# `failed to authenticate when downloading repository` on any clone
-# without Shopify git credentials, including public CI runners. See the
-# `Per-cache configuration deviations` section of `README.md`.
 
 [profile.release]
 opt-level = 3

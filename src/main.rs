@@ -76,10 +76,7 @@ const ALL_CACHES: &[&str] = &[
     "lrumem",
     "sieve",
     "two_queue",
-    // `neocache` is deliberately not in this public list — see the
-    // comment in `caches/mod.rs` and `Cargo.toml` for why. Internal
-    // users carrying the overlay should add the entry back here in
-    // the same alphabetical-by-introduction order.
+    "neocache",
 ];
 
 /// Dispatch a single benchmark run by cache name.
@@ -103,6 +100,7 @@ async fn dispatch(
         "lrumem" => lrumem::run_bench(cfg, value_pool, key_pool).await,
         "sieve" => sieve::run_bench(cfg, value_pool, key_pool).await,
         "two_queue" => two_queue::run_bench(cfg, value_pool, key_pool).await,
+        "neocache" => neocache::run_bench(cfg, value_pool, key_pool).await,
         // Cache names are validated against `ALL_CACHES` in `parse_args`, so any
         // unknown name here indicates a programmer error (a name was added to
         // `ALL_CACHES` without a matching arm here).
@@ -336,10 +334,10 @@ fn print_help() {
     println!("  All flags accept both space-separated and = forms: --zipf 1.2  --zipf=1.2\n");
     println!("AVAILABLE CACHES:");
     println!("  moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue\n");
+    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
     println!("EXAMPLES:");
     println!("  cargo run --release                                    # run all caches");
-    println!("  cargo run --release -- -c moka,quick_cache            # run a subset");
+    println!("  cargo run --release -- -c moka,neocache               # run a subset");
     println!("  cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("  cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("  cargo run --release -- --info                          # full reference\n");
@@ -931,11 +929,11 @@ fn print_info() {
 
     println!("  Available caches:");
     println!("    moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue\n");
+    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
 
     println!("  Usage:");
     println!("    cargo run --release                                    # run all caches");
-    println!("    cargo run --release -- -c moka,quick_cache            # run a subset");
+    println!("    cargo run --release -- -c moka,neocache               # run a subset");
     println!("    cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("    cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("    cargo run --release -- --info                          # print this reference\n");
