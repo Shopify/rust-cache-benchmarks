@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Lock GITHUB_TOKEN to read-only on the repo. The workflow only needs to read
+# code; it does not push, comment, or open issues.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+# All third-party actions are pinned to a 40-char commit SHA. The trailing
+# comment is the human-readable version Dependabot uses to keep the SHA up to
+# date (see .github/dependabot.yml — ecosystem `github-actions`). Never
+# downgrade these to floating tags or branches such as `@v4` or `@master`: a
+# compromise of the upstream action repo would otherwise execute attacker code
+# inside this workflow with the GITHUB_TOKEN scope.
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Don't let a flake on one OS hide a real bug on the other.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master @ 2026-05
+        with:
+          toolchain: "1.94"
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          # Keys are scoped by OS, toolchain, and Cargo.lock. The fallback
+          # restore-key is also scoped by toolchain so a cache from a
+          # different Rust version is never partially mounted on top of
+          # this build (which has historically caused mysterious link
+          # errors on macOS runners).
+          key: ${{ runner.os }}-rust-1.94-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-rust-1.94-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy (all targets, locked)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build (debug, locked)
+        run: cargo build --locked
+
+      - name: Build (release, locked)
+        run: cargo build --release --locked
+
+      - name: Test (locked)
+        run: cargo test --locked
+
+  audit:
+    name: Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master @ 2026-05
+        with:
+          toolchain: "1.94"
+
+      - name: Cache cargo-audit binary
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          # Cache key includes toolchain so audit binaries built against
+          # an older Rust never silently land in a newer pipeline.
+          key: ${{ runner.os }}-rust-1.94-cargo-audit-bin-v1
+
+      - name: Install cargo-audit
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install --locked cargo-audit
+          fi
+
+      - name: Audit dependencies
+        # `--deny warnings` makes any *new* unmaintained or unsoundness
+        # advisory fail the build. Currently-accepted advisories are listed
+        # explicitly in .cargo/audit.toml with rationale and review dates;
+        # adding a new ignore there is a deliberate, reviewable code change.
+        run: cargo audit --deny warnings
