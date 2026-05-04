@@ -11,7 +11,12 @@ pub mod lrucache;
 pub mod lrumem;
 pub mod minimoka;
 pub mod moka;
-pub mod neocache;
+// `neocache` is intentionally not benchmarked from this public repo:
+// the upstream crate lives in a private Shopify repo and so cannot be
+// cloned by external users or CI runners. See the comment in
+// `Cargo.toml` and the README. To benchmark `neocache` internally,
+// keep the dependency, this `pub mod`, and the corresponding entry in
+// `ALL_CACHES`/`dispatch` in a private overlay branch.
 pub mod quick_cache;
 pub mod schnellru;
 pub mod sieve;
@@ -54,7 +59,14 @@ pub struct BenchConfig {
     pub access_pattern: AccessPattern,
     /// Zipf skew exponent: 1.07 ≈ 80/20 hotspot; higher = more skewed
     pub zipf_exponent: f64,
-    /// Skip pre-population warmup to measure cold ramp-up; false = steady-state
+    /// Skip pre-population warmup to measure cold ramp-up; false = steady-state.
+    ///
+    /// Also set internally to `true` for the calibration pass so that
+    /// calibration measures pure hot-loop throughput, not
+    /// `(pre-pop cost + hot-loop) / wall_time` — caches with expensive
+    /// pre-pop (e.g. stretto's 3-phase warmup, lru-mem's per-byte tracking)
+    /// would otherwise be under-calibrated and assigned a smaller
+    /// `num_keys_per_task` than is actually warranted.
     pub cold_start: bool,
     /// Minimum key string length (zero-padded); 0 = natural numeric length
     pub key_size: usize,
@@ -79,9 +91,13 @@ pub struct BenchResults {
     pub write_latencies_ns: Vec<u64>, // Sampled write-only latencies in nanoseconds
 }
 
-pub fn generate_fixed_value(size: usize) -> String {
-    rand::rng()
-        .sample_iter(&rand::distr::Alphanumeric)
+/// Generate a single random alphanumeric string of `size` bytes from the
+/// caller-supplied RNG. Taking the RNG by reference lets the value pool be
+/// generated deterministically from the benchmark's base seed instead of from
+/// an unseeded thread RNG — a precondition of the project's reproducibility
+/// guarantee documented in `--info`.
+pub fn generate_fixed_value(rng: &mut impl rand::Rng, size: usize) -> String {
+    rng.sample_iter(&rand::distr::Alphanumeric)
         .take(size)
         .map(char::from)
         .collect()
@@ -89,9 +105,24 @@ pub fn generate_fixed_value(size: usize) -> String {
 
 /// Pre-allocates a pool of values to eliminate allocation overhead during benchmarking.
 /// Uses Arc<String> to avoid expensive clones — only the Arc is cloned (8 bytes), not the data.
-pub fn generate_value_pool(pool_size: usize, value_size: usize) -> Arc<Vec<Arc<String>>> {
+///
+/// `seed` is taken from `BenchConfig::rng_seed`, with a fixed offset so it
+/// cannot collide with the per-task seeds derived as `(rng_seed + task_id + 1)`.
+/// Re-running with the same seed therefore produces bit-identical value bytes,
+/// which is what `--info` claims and what before/after diff comparisons rely on.
+pub fn generate_value_pool(
+    pool_size: usize,
+    value_size: usize,
+    seed: u64,
+) -> Arc<Vec<Arc<String>>> {
+    // Offset chosen to leave the [seed, seed + num_tasks] range free for the
+    // per-task RNGs in every cache implementation. 0xC0FFEE is arbitrary
+    // — the only requirement is that it is large enough to not collide with
+    // realistic task counts.
+    const VALUE_POOL_SEED_OFFSET: u64 = 0x00C0_FFEE;
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed.wrapping_add(VALUE_POOL_SEED_OFFSET));
     let pool: Vec<Arc<String>> = (0..pool_size)
-        .map(|_| Arc::new(generate_fixed_value(value_size)))
+        .map(|_| Arc::new(generate_fixed_value(&mut rng, value_size)))
         .collect();
     Arc::new(pool)
 }
@@ -120,7 +151,27 @@ pub fn generate_key_pool(num_keys: usize, key_size: usize) -> Arc<Vec<String>> {
 }
 
 /// Returns the number of primary benchmark keys (the Zipf keyspace).
-/// The full key pool is 2× this value to accommodate write_new_key_fraction.
+/// The full key pool is 2× this value to accommodate `write_new_key_fraction`.
+///
+/// ## Fresh-key window (write_new_key_fraction > 0)
+///
+/// Each cache implementation computes a fresh-key index as:
+///
+/// ```text
+///     idx = total_keys + ((seq_start + fresh_write_count) % total_keys)
+/// ```
+///
+/// so `idx` lives in `[total_keys, 2 × total_keys)`. Because the modulus is
+/// `total_keys` (not `total_keys * num_tasks`), two tasks with identical
+/// `seq_start mod total_keys` will rotate through the **same** fresh-key
+/// indices. With the default 8 tasks × 2 M ops over a 480 K Zipf keyspace,
+/// each task wraps the fresh-key window every ~60 K ops.
+///
+/// This is intentional: the goal of `write_new_key_fraction` is to model
+/// insert-heavy workloads (event ingestion, telemetry firehoses) by injecting
+/// keys outside the Zipf hot-set, not to allocate a fully unique fresh-key
+/// stream per task. Documenting it here so the bound on the fresh-key pool
+/// is auditable and the wraparound is not surprising.
 pub fn total_benchmark_keys(cfg: &BenchConfig) -> usize {
     cfg.num_distinct_keys
 }
@@ -223,7 +274,9 @@ pub fn calculate_statistics(values: &[f64]) -> (f64, f64, f64, f64) {
     let mean = values.iter().sum::<f64>() / values.len() as f64;
 
     let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // total_cmp instead of partial_cmp so a stray NaN sorts deterministically
+    // to one end rather than panicking the whole benchmark summary.
+    sorted.sort_by(|a, b| a.total_cmp(b));
     let n = sorted.len();
     let median = if n.is_multiple_of(2) {
         (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0

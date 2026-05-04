@@ -20,8 +20,12 @@ pub async fn run_bench(
             let value = value_pool[key_idx % value_pool.len()].clone();
             cache.insert(key_pool[key_idx].clone(), value);
         }
-        // Flush deferred eviction decisions before measurement, matching moka's
-        // run_pending_tasks() call and ensuring a consistent steady-state start.
+        // mini-moka 0.10 does NOT expose a public flush analogous to
+        // moka::sync::Cache::run_pending_tasks(); the equivalent `sync()` is
+        // private. Pending eviction work may therefore still be in-flight when
+        // measurement begins. The first warmup iteration absorbs most of it,
+        // but mini-moka's read of `entry_count` shortly after warmup may lag
+        // behind moka's. Documented here so the asymmetry is not silent.
     }
 
     let cache = Arc::new(cache);

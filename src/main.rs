@@ -1,16 +1,61 @@
 use rand::{seq::SliceRandom, SeedableRng};
 use std::collections::HashMap;
+use std::io::IsTerminal;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use crate::caches::*;
 
-// Raw ANSI sequences — no crate dependency.
-const DIM: &str = "\x1b[2m";
-const RESET: &str = "\x1b[0m";
-const BOLD: &str = "\x1b[1m";
-const GREEN: &str = "\x1b[32m";
-const YELLOW: &str = "\x1b[33m";
-const CYAN: &str = "\x1b[36m";
+// ANSI colour escapes are written through these helpers so they collapse to
+// empty strings when stdout is not a TTY (piped to a file, captured by CI).
+// Writing the escape bytes to a non-terminal sink produces literal `\x1b[2m`
+// in the output, which would be unhelpful for anyone diffing benchmark logs.
+fn ansi_enabled() -> bool {
+    static CACHED: OnceLock<bool> = OnceLock::new();
+    *CACHED.get_or_init(|| std::io::stdout().is_terminal())
+}
+fn dim() -> &'static str {
+    if ansi_enabled() {
+        "\x1b[2m"
+    } else {
+        ""
+    }
+}
+fn reset() -> &'static str {
+    if ansi_enabled() {
+        "\x1b[0m"
+    } else {
+        ""
+    }
+}
+fn bold() -> &'static str {
+    if ansi_enabled() {
+        "\x1b[1m"
+    } else {
+        ""
+    }
+}
+fn green() -> &'static str {
+    if ansi_enabled() {
+        "\x1b[32m"
+    } else {
+        ""
+    }
+}
+fn yellow() -> &'static str {
+    if ansi_enabled() {
+        "\x1b[33m"
+    } else {
+        ""
+    }
+}
+fn cyan() -> &'static str {
+    if ansi_enabled() {
+        "\x1b[36m"
+    } else {
+        ""
+    }
+}
 
 mod caches;
 
@@ -31,7 +76,10 @@ const ALL_CACHES: &[&str] = &[
     "lrumem",
     "sieve",
     "two_queue",
-    "neocache",
+    // `neocache` is deliberately not in this public list — see the
+    // comment in `caches/mod.rs` and `Cargo.toml` for why. Internal
+    // users carrying the overlay should add the entry back here in
+    // the same alphabetical-by-introduction order.
 ];
 
 /// Dispatch a single benchmark run by cache name.
@@ -55,7 +103,6 @@ async fn dispatch(
         "lrumem" => lrumem::run_bench(cfg, value_pool, key_pool).await,
         "sieve" => sieve::run_bench(cfg, value_pool, key_pool).await,
         "two_queue" => two_queue::run_bench(cfg, value_pool, key_pool).await,
-        "neocache" => neocache::run_bench(cfg, value_pool, key_pool).await,
         // Cache names are validated against `ALL_CACHES` in `parse_args`, so any
         // unknown name here indicates a programmer error (a name was added to
         // `ALL_CACHES` without a matching arm here).
@@ -73,8 +120,11 @@ async fn run_benchmark_suite(
     let spinners = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     let mut spin_idx: usize = 0;
 
-    // Pre-allocate value pool once for all benchmarks
-    let value_pool = generate_value_pool(cfg.value_pool_size, cfg.value_size);
+    // Pre-allocate value pool once for all benchmarks. Seeded from the same
+    // base seed as the rest of the benchmark, so re-running with the same
+    // `--seed` produces bit-identical value bytes (matching the
+    // reproducibility guarantee printed by `--info`).
+    let value_pool = generate_value_pool(cfg.value_pool_size, cfg.value_size, cfg.rng_seed);
     let key_pool = generate_key_pool(total_keys * 2, cfg.key_size);
 
     let active: Vec<&'static str> = ALL_CACHES
@@ -97,8 +147,15 @@ async fn run_benchmark_suite(
     const MIN_OPS: usize = 500_000;
     const MAX_OPS: usize = 2_000_000;
 
+    // Calibration runs with `cold_start = true` so we measure pure hot-loop
+    // throughput, not (pre-pop cost + hot-loop) / wall_time. Caches with
+    // expensive pre-population (stretto's 3-phase warmup, lru-mem's per-byte
+    // tracking) would otherwise be under-calibrated relative to caches with
+    // cheap pre-pop, giving them a smaller `num_keys_per_task` budget than
+    // their steady-state throughput justifies.
     let cal_cfg = Arc::new(BenchConfig {
         num_keys_per_task: CAL_OPS,
+        cold_start: true,
         ..(*cfg).clone()
     });
     let mut per_cache_cfg: HashMap<&'static str, Arc<BenchConfig>> = HashMap::new();
@@ -114,7 +171,9 @@ async fn run_benchmark_suite(
                 sp,
                 cal_idx + 1,
                 total_active,
-                name
+                name,
+                DIM = dim(),
+                RESET = reset(),
             )
         );
         let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -145,7 +204,9 @@ async fn run_benchmark_suite(
                     sp,
                     i + 1,
                     cfg.warmup_iterations,
-                    name
+                    name,
+                    YELLOW = yellow(),
+                    RESET = reset(),
                 )
             );
             let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -183,7 +244,15 @@ async fn run_benchmark_suite(
             spin_idx += 1;
             print!(
                 "{:<65}\r",
-                format!("  {} {CYAN}{BOLD}run{RESET} {} {}...", sp, n, name)
+                format!(
+                    "  {} {CYAN}{BOLD}run{RESET} {} {}...",
+                    sp,
+                    n,
+                    name,
+                    CYAN = cyan(),
+                    BOLD = bold(),
+                    RESET = reset(),
+                )
             );
             let _ = std::io::Write::flush(&mut std::io::stdout());
             let result = dispatch(
@@ -216,38 +285,61 @@ fn check_help_flag() -> bool {
     std::env::args().any(|a| a == "--help" || a == "-h")
 }
 
+/// Single source of truth for the user-facing flag table.
+///
+/// Both `print_help` (`--help`) and `print_info` (`--info`) render from this
+/// list so they cannot drift apart. When adding or renaming a flag, update
+/// **only** this table plus the matching arm in `parse_args`.
+struct FlagDoc {
+    /// Human-readable invocation form, e.g. `"--size N"` or `"--caches / -c LIST"`.
+    form: &'static str,
+    /// One-line description suitable for both the brief and full references.
+    /// Includes the default value where applicable.
+    desc: &'static str,
+}
+
+#[rustfmt::skip]
+const FLAG_TABLE: &[FlagDoc] = &[
+    FlagDoc { form: "--size N",            desc: "cache_size (default: 30000)" },
+    FlagDoc { form: "--keys N",            desc: "num_distinct_keys (default: 480000, i.e. 16× cache_size)" },
+    FlagDoc { form: "--tasks N",           desc: "num_tasks (default: available_parallelism)" },
+    FlagDoc { form: "--iters N",           desc: "num_iterations max (default: 30; adaptive stopping may run fewer)" },
+    FlagDoc { form: "--warmup N",          desc: "warmup_iterations (default: 1)" },
+    FlagDoc { form: "--ratio F",           desc: "read_write_ratio 0.0–1.0 (default: 0.80)" },
+    FlagDoc { form: "--value-size N",      desc: "value size in bytes (default: 5120)" },
+    FlagDoc { form: "--zipf F",            desc: "Zipf exponent (default: 1.07)  sweep 0.8–1.5" },
+    FlagDoc { form: "--pattern P",         desc: "access pattern: zipfian|uniform|sequential (default: zipfian)" },
+    FlagDoc { form: "--cold-start",        desc: "start with empty cache instead of pre-populated" },
+    FlagDoc { form: "--key-size N",        desc: "minimum key string width, zero-padded (default: 0)" },
+    FlagDoc { form: "--write-new F",       desc: "fraction of writes inserting a fresh key (default: 0.0)" },
+    FlagDoc { form: "--seed N",            desc: "RNG seed (default: 42)" },
+    FlagDoc { form: "--pool-size N",       desc: "value pool size (default: 10000)" },
+    FlagDoc { form: "--sample-every N",    desc: "latency sampling rate 1/N (default: 10)" },
+    FlagDoc { form: "--caches / -c LIST",  desc: "comma-separated list of caches to run" },
+    FlagDoc { form: "--info",              desc: "full reference: config, methodology, column definitions" },
+    FlagDoc { form: "--help / -h",         desc: "print brief flag summary" },
+];
+
+fn print_flag_table() {
+    for f in FLAG_TABLE {
+        println!("  {:<19} {}", f.form, f.desc);
+    }
+}
+
 fn print_help() {
     println!("rust-cache-benchmarks — concurrent in-memory cache benchmark\n");
     println!("USAGE:");
     println!("  cargo run --release [-- [FLAGS]]\n");
     println!("FLAGS:");
-    println!("  --size N            cache_size (default: 30000)");
-    println!("  --keys N            num_distinct_keys (default: 480000, i.e. 16× cache_size)");
-    println!("  --tasks N           num_tasks (default: available_parallelism)");
-    println!(
-        "  --iters N           num_iterations max (default: 30; adaptive stopping may run fewer)"
-    );
-    println!("  --warmup N          warmup_iterations (default: 1)");
-    println!("  --ratio F           read_write_ratio 0.0–1.0 (default: 0.80)");
-    println!("  --value-size N      value size in bytes (default: 5120)");
-    println!("  --zipf F            Zipf exponent (default: 1.07)  sweep 0.8–1.5");
-    println!("  --pattern P         access pattern: zipfian|uniform|sequential (default: zipfian)");
-    println!("  --cold-start        start with empty cache instead of pre-populated");
-    println!("  --key-size N        minimum key string width, zero-padded (default: 0)");
-    println!("  --write-new F       fraction of writes inserting a fresh key (default: 0.0)");
-    println!("  --seed N            RNG seed (default: 42)");
-    println!("  --pool-size N       value pool size (default: 10000)");
-    println!("  --sample-every N    latency sampling rate 1/N (default: 10)");
-    println!("  --caches / -c LIST  comma-separated list of caches to run");
-    println!("  --info              full reference: config, methodology, column definitions");
-    println!("  --help / -h         print this help\n");
+    print_flag_table();
+    println!();
     println!("  All flags accept both space-separated and = forms: --zipf 1.2  --zipf=1.2\n");
     println!("AVAILABLE CACHES:");
     println!("  moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
+    println!("  foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue\n");
     println!("EXAMPLES:");
     println!("  cargo run --release                                    # run all caches");
-    println!("  cargo run --release -- -c moka,neocache               # run a subset");
+    println!("  cargo run --release -- -c moka,quick_cache            # run a subset");
     println!("  cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("  cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("  cargo run --release -- --info                          # full reference\n");
@@ -470,6 +562,19 @@ fn parse_args() -> Result<(BenchConfig, std::collections::HashSet<String>), Stri
             i += 1;
         }
         i += 1;
+    }
+
+    // Cross-flag validation. A keyspace smaller than the cache means the
+    // cache will admit every key with no eviction pressure at all — the
+    // benchmark stops measuring eviction policy quality and becomes a
+    // hash-table micro-benchmark, which is not what this harness exists for.
+    // Defaults set num_distinct_keys = 16 × cache_size; require at least 2×
+    // for any user override so the comparison stays meaningful.
+    if num_distinct_keys < cache_size * 2 {
+        return Err(format!(
+            "--keys ({num_distinct_keys}) must be at least 2× --size ({cache_size}) so the \
+             cache experiences eviction pressure. Recommended ratio is 16× (the default)."
+        ));
     }
 
     let config = BenchConfig {
@@ -818,35 +923,19 @@ fn print_info() {
 
     println!("━━━  CLI FLAGS  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
-    println!("  --size N            cache_size (default: 30000)");
-    println!("  --keys N            num_distinct_keys (default: 480000, i.e. 16× cache_size)");
-    println!("  --tasks N           num_tasks (default: available_parallelism)");
-    println!("  --iters N           num_iterations / max iterations (default: 30)");
-    println!("  --warmup N          warmup_iterations (default: 1)");
-    println!("  --ratio F           read_write_ratio 0.0–1.0 (default: 0.80)");
-    println!("  --value-size N      value size in bytes (default: 5120)");
-    println!("  --zipf F            Zipf exponent (default: 1.07)  sweep 0.8–1.5");
-    println!("  --pattern P         access pattern: zipfian|uniform|sequential (default: zipfian)");
-    println!("  --cold-start        start with empty cache instead of pre-populated");
-    println!("  --key-size N        minimum key string width, zero-padded (default: 0)");
-    println!("  --write-new F       fraction of writes inserting a fresh key (default: 0.0)");
-    println!("  --seed N            RNG seed (default: 42)");
-    println!("  --pool-size N       value pool size (default: 10000)");
-    println!("  --sample-every N    latency sampling rate 1/N (default: 10)");
-    println!("  --caches / -c LIST  comma-separated list of caches to run");
-    println!("  --info              print this full reference");
-    println!("  --help / -h         print brief flag summary\n");
+    print_flag_table();
+    println!();
 
     println!("  All flags accept both space-separated and = forms:");
     println!("    --zipf 1.2    --zipf=1.2\n");
 
     println!("  Available caches:");
     println!("    moka, minimoka, quick_cache, schnellru, stretto, lrucache, tinyufo,");
-    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue, neocache\n");
+    println!("    foyer_cache, cached_lru, clru_cache, lrumem, sieve, two_queue\n");
 
     println!("  Usage:");
     println!("    cargo run --release                                    # run all caches");
-    println!("    cargo run --release -- -c moka,neocache               # run a subset");
+    println!("    cargo run --release -- -c moka,quick_cache            # run a subset");
     println!("    cargo run --release -- --size 10000 --zipf 0.9         # custom config");
     println!("    cargo run --release -- --pattern uniform --ratio 0.5   # different workload");
     println!("    cargo run --release -- --info                          # print this reference\n");
@@ -934,12 +1023,11 @@ async fn main() {
         .map(|(name, results)| (*name, AggregatedStats::from_results(results)))
         .collect();
 
-    // Sort by median throughput (descending)
-    stats_map.sort_by(|a, b| {
-        b.1.throughput_median
-            .partial_cmp(&a.1.throughput_median)
-            .unwrap()
-    });
+    // Sort by median throughput (descending). `total_cmp` instead of
+    // `partial_cmp().unwrap()` so a NaN (which today cannot occur, but
+    // `total_cmp` is one character longer and one defensive line shorter)
+    // would simply sort to the end rather than panic the binary.
+    stats_map.sort_by(|a, b| b.1.throughput_median.total_cmp(&a.1.throughput_median));
 
     // Print combined results table
     println!(
@@ -955,7 +1043,9 @@ async fn main() {
         "p99cv%",
         "wp99µs",
         "hit%",
-        "±hitci"
+        "±hitci",
+        BOLD = bold(),
+        RESET = reset(),
     );
     println!("{}", "─".repeat(99));
 
@@ -998,24 +1088,25 @@ async fn main() {
         println!("  (!) cv% > 10%: throughput is noisy — consider rerunning on a quieter system");
     }
 
-    println!("{DIM}  legend: ops/sec=throughput  ±ci95=95% CI  cv%=variability  tailµs=p99−p50  wp99µs=write p99  ±hitci=hit-rate CI{RESET}");
+    println!(
+        "{DIM}  legend: ops/sec=throughput  ±ci95=95% CI  cv%=variability  tailµs=p99−p50  wp99µs=write p99  ±hitci=hit-rate CI{RESET}",
+        DIM = dim(),
+        RESET = reset(),
+    );
 
-    // Overall winners
+    // Overall winners. `total_cmp` everywhere so a NaN (which today cannot
+    // occur, but defensive-cmp is cheap) cannot panic the summary line.
     let (best_throughput, best_throughput_stats) = &stats_map[0];
     let best_latency = stats_map
         .iter()
-        .min_by(|a, b| {
-            a.1.latency_p99_median
-                .partial_cmp(&b.1.latency_p99_median)
-                .unwrap()
-        })
+        .min_by(|a, b| a.1.latency_p99_median.total_cmp(&b.1.latency_p99_median))
         .unwrap();
     let best_consistency = stats_map
         .iter()
         .min_by(|a, b| {
             let a_amp = a.1.latency_p99_median - a.1.latency_p50_median;
             let b_amp = b.1.latency_p99_median - b.1.latency_p50_median;
-            a_amp.partial_cmp(&b_amp).unwrap()
+            a_amp.total_cmp(&b_amp)
         })
         .unwrap();
 
@@ -1027,7 +1118,7 @@ async fn main() {
     let multi = stats_map.len() > 1;
     let w = |s: &str| -> String {
         if multi {
-            format!("{BOLD}{GREEN}{s}{RESET}")
+            format!("{}{}{}{}", bold(), green(), s, reset())
         } else {
             s.to_string()
         }
