@@ -1,0 +1,9 @@
+/target
+.DS_Store
+*.orig
+package-lock.json
+
+# Editor / agent config — keep local
+.claude/
+.idea/
+.vscode/

@@ -1,0 +1,27 @@
+# CODEOWNERS for rust-cache-benchmarks
+#
+# GitHub auto-assigns the listed teams as reviewers on every PR (including
+# Dependabot bumps). Order matters: the *last* matching pattern wins.
+#
+# All paths below are owned by @Shopify/rust-cache-benchmarks-maintainers.
+# If that team is renamed, retired, or split, update every line in this file
+# in the same commit — GitHub silently no-ops entries that point at unknown
+# teams, which would leave PRs without a required reviewer.
+
+# Default owner for everything in the repo.
+*                               @Shopify/rust-cache-benchmarks-maintainers
+
+# Benchmark methodology and statistical reporting are the highest-trust
+# surface in this repo. Any change here affects the public comparison and
+# should get an extra reviewer who has context on the published numbers.
+/src/main.rs                    @Shopify/rust-cache-benchmarks-maintainers
+/src/caches/mod.rs              @Shopify/rust-cache-benchmarks-maintainers
+/README.md                      @Shopify/rust-cache-benchmarks-maintainers
+/CONTRIBUTING.md                @Shopify/rust-cache-benchmarks-maintainers
+
+# Security-sensitive files: anyone changing the audit allowlist or the CI
+# pipeline should get a security-aware review.
+/SECURITY.md                    @Shopify/rust-cache-benchmarks-maintainers
+/.cargo/audit.toml              @Shopify/rust-cache-benchmarks-maintainers
+/.github/workflows/             @Shopify/rust-cache-benchmarks-maintainers
+/.github/CODEOWNERS             @Shopify/rust-cache-benchmarks-maintainers

@@ -1,0 +1,29 @@
+version: 2
+
+# Dependabot opens PRs for outdated Cargo and GitHub Actions dependencies.
+# It groups related Tokio and rand-family bumps into single PRs to reduce
+# review churn. The neocache git dependency is intentionally pinned by
+# rev = "..." in Cargo.toml; Dependabot does not update git revs, so
+# rebaselining neocache is a deliberate manual step.
+
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    groups:
+      tokio:
+        patterns:
+          - "tokio*"
+      rand:
+        patterns:
+          - "rand*"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
