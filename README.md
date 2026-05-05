@@ -3,7 +3,8 @@
 Concurrent in-memory cache benchmarks for Rust. Compares throughput, hit rate, and latency across 14 caching libraries under a realistic Zipfian workload.
 
 ## Benchmark Output
-<img width="1198" height="490" alt="image" src="https://github.com/user-attachments/assets/c667ef70-1974-4c2a-846c-9c612bba7388" />
+<img width="1426" height="602" alt="image" src="https://github.com/user-attachments/assets/238fab4f-8f18-4754-ac64-eee87b980289" />
+
 
 
 ### Bachmark machine specs:
