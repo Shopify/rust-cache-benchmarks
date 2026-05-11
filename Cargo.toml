@@ -29,7 +29,7 @@ quick_cache = "0.6.21"
 # via `rustc_hash::FxBuildHasher`; both are `BuildHasherDefault<FxHasher>`-shaped.
 rustc-hash = "2"
 stretto = { version = "0.8.4", features = ["full"] }
-lru = "0.16.3"
+lru = "0.18.0"
 TinyUFO = "0.8.0"
 mini-moka = "0.10.3"
 foyer = "0.22.3"
