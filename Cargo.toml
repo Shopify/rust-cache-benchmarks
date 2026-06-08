@@ -33,7 +33,7 @@ lru = "0.16.3"
 TinyUFO = "0.8.0"
 mini-moka = "0.10.3"
 foyer = "0.22.3"
-cached = { version = "0.59.0", features = ["async"] }
+cached = { version = "2.0.2", features = ["async"] }
 clru = "0.6.3"
 lru-mem = "0.3.0"
 sieve-cache = "1.1.6"
